@@ -1,0 +1,11 @@
+import type { Anchor } from "../../../shared/types"
+
+export const ui = $state({
+  draft: null as { anchor: Anchor; text: string } | null,
+  open: null as string | null,
+  hoverImage: null as string | null,
+  /** World rect being dragged out for an area comment. */
+  band: null as { x: number; y: number; w: number; h: number } | null,
+  panning: false,
+  space: false,
+})

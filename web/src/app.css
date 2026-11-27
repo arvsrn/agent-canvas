@@ -1,0 +1,62 @@
+:root {
+  --font: "Inter", "InterVariable", system-ui, -apple-system, sans-serif;
+  --accent: #0d99ff;
+  --success: #14ae5c;
+  --danger: #f24822;
+  --canvas: #f5f5f5;
+  --surface: #ffffff;
+  --text: #1e1e1e;
+  --text-2: #6b6b6b;
+  --text-3: #a3a3a3;
+  --fill-1: rgba(0, 0, 0, 0.05);
+  --fill-2: rgba(0, 0, 0, 0.08);
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --pin-shadow: 0 1px 3px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --popover-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08), 0 10px 28px rgba(0, 0, 0, 0.12);
+  --comment-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M2 24V13C2 6.9 6.9 2 13 2s11 4.9 11 11-4.9 11-11 11z' fill='white' stroke='%231e1e1e' stroke-width='1.5'/%3E%3Cpath d='M13 8.5v9M8.5 13h9' stroke='%231e1e1e' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 2 24, crosshair;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --accent: #0c8ce9;
+  --canvas: #1e1e1e;
+  --surface: #2c2c2c;
+  --text: #f2f2f2;
+  --text-2: #a8a8a8;
+  --text-3: #767676;
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.1);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --pin-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 6px rgba(0, 0, 0, 0.3), 0 10px 28px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  font: 13px/1.4 var(--font);
+  font-feature-settings: "cv11", "ss01";
+  color: var(--text);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+}

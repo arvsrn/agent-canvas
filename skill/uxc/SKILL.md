@@ -1,0 +1,67 @@
+---
+name: uxc
+description: Use when showing images to the person on the uxc canvas (screenshots for a UI audit, generated images, design options), when storing images to find later, or when the person says they left comments on the canvas.
+---
+
+# uxc canvas
+
+uxc is a shared canvas. You put images on it, the person reviews them and leaves comments by clicking (a point) or dragging (an area) on the images. The canvas is the source of truth: any session can pick up where another left off by reading it. Nothing gets sent to the chat.
+
+The tools are on the `uxc` MCP server.
+
+## Structure
+
+- **File**: one per project or review ("desktop-audit", "onboarding-redesign"). Reuse an existing file when the work belongs to it; check `list_files` first.
+- **Section**: a titled group of images laid out in a grid. You choose `columns` and `cellWidth`; the section grows to fit. You never position images inside a section, you only order them (`index`, `after`, `before`).
+- **Image**: has an id, a title, and optionally a description, tags and source.
+- Loose images (no section, at x/y) are allowed for one-offs, but prefer sections.
+
+## Ids
+
+Pick ids yourself: short, lowercase slugs that say what the thing is, e.g. `settings-general-dark`, `delete-session-confirm`. Remember them. You can refer to them in later calls without looking them up again, and the person can see them on hover and use them in chat.
+
+Keep one scheme across a file, e.g. `<screen>-<state>-<theme>`.
+
+## Titles
+
+The title is the only text the person sees under each image at a glance, so it must stand on its own.
+
+- Say exactly what the image shows, including the state: "Settings dialog, Providers tab, no API keys added, dark mode".
+- Plain words, nouns first, comma-separated details. No sentences, no "Showcasing…", "Beautiful…", "This image shows…", no emoji, no marketing words.
+- Every detail that makes this image different from its neighbours belongs in the title. If two images would get the same title, the titles are missing something.
+- Don't repeat what the section title already says only when it's obvious from the grouping; when in doubt, keep it.
+
+Descriptions are optional. Add one only when there's something important that doesn't fit in the title (how to reproduce the state, what changed since the last round). One or two short plain sentences.
+
+Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon options with thicker ring".
+
+## Layout
+
+- One section per group the person will want to compare: one screen's states, one round of options, one theme.
+- `columns`: how many images side by side. 3–4 for full-window screenshots, 4–8 for small things (toasts, icons).
+- `cellWidth`: the max width per image in canvas units. Images never scale up, so small images keep their true size. For retina screenshots pass `scale: 2` on each image so they show at their real size.
+- Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
+- Put unrelated groups far apart (absolute x/y, a few thousand units away), so they read as separate areas.
+
+## Looking at the canvas
+
+- `overview`: cheap text outline with ids, titles, order and comment counts. Use it to reorient.
+- `view`: renders a section, some images, a rect, or the whole file as the person sees it, with numbered comment markers. Check your layout with it before telling the person it's ready.
+- `get_image`: one image at full detail, or a zoomed-in `region` (0–1 fractions).
+
+Tools return a link to the canvas (`?focus=<id>` zooms to that section or image). Give the person the link.
+
+## Comments
+
+The person leaves comments in batches and then tells you to look. The loop:
+
+1. `list_comments` (default: everything not addressed). Open comments become "read" when you list them, so the person sees you've seen them.
+2. `view_comments` with the ids to see what each one points at. A comment is anchored to an image with 0–1 coordinates and pixel coordinates on the original image.
+3. Do the work.
+4. `mark_comments` with `status: "addressed"` for each one you've handled. Leave the rest as "read". If the person edits a comment it goes back to "open".
+
+There are no replies. Report what you did in the chat, not on the canvas. When a comment asks for a change to an image (e.g. a new screenshot after a fix), add the new image next to the old one or replace it, then mark the comment addressed.
+
+## Storage
+
+The canvas keeps images permanently. Generated images, screenshots and references you may need later should go on a canvas with good titles, tags and a `source` (route, prompt, command). Use `search_images` to find them again across files.

@@ -1,0 +1,82 @@
+import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { join, resolve } from "node:path"
+
+export const DATA_DIR = resolve(process.env.UXC_DATA ?? join(import.meta.dir, "..", "data"))
+export const ASSET_DIR = join(DATA_DIR, "assets")
+mkdirSync(ASSET_DIR, { recursive: true })
+
+export const db = new Database(join(DATA_DIR, "uxc.sqlite"), { create: true })
+db.exec("PRAGMA journal_mode = WAL")
+db.exec("PRAGMA foreign_keys = ON")
+
+db.exec(`
+create table if not exists files (
+  id text primary key,
+  name text not null,
+  created_at integer not null,
+  updated_at integer not null
+);
+create table if not exists sections (
+  file text not null references files(id) on delete cascade,
+  id text not null,
+  title text not null,
+  x real not null,
+  y real not null,
+  place text,
+  columns integer not null,
+  cell_width real not null,
+  gap real not null,
+  created_at integer not null,
+  updated_at integer not null,
+  primary key (file, id)
+);
+create table if not exists images (
+  file text not null references files(id) on delete cascade,
+  id text not null,
+  section text,
+  ord real not null,
+  x real not null,
+  y real not null,
+  title text not null,
+  description text not null default '',
+  tags text not null default '[]',
+  source text not null default '',
+  asset text not null,
+  width integer not null,
+  height integer not null,
+  scale real not null default 1,
+  created_at integer not null,
+  updated_at integer not null,
+  primary key (file, id)
+);
+create table if not exists comments (
+  file text not null references files(id) on delete cascade,
+  id text not null,
+  anchor text not null,
+  body text not null,
+  author_id text not null,
+  author_name text not null,
+  status text not null default 'open',
+  created_at integer not null,
+  updated_at integer not null,
+  primary key (file, id)
+);
+create table if not exists assets (
+  hash text primary key,
+  width integer not null,
+  height integer not null,
+  mime text not null,
+  bytes integer not null,
+  created_at integer not null
+);
+create table if not exists mcp_log (
+  id integer primary key autoincrement,
+  ts integer not null,
+  tool text not null,
+  args text not null,
+  ok integer not null,
+  result text not null,
+  ms integer not null
+);
+`)

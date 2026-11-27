@@ -1,0 +1,491 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+import { homedir } from "node:os"
+import { z } from "zod"
+import { LABEL_SPACE } from "../shared/layout"
+import type { Comment, Image } from "../shared/types"
+import { ingest } from "./assets"
+import { db } from "./db"
+import { renderComment, renderImage, renderView } from "./render"
+import * as store from "./store"
+
+export const PUBLIC_URL = process.env.UXC_PUBLIC_URL ?? "http://localhost:4401"
+
+export const INSTRUCTIONS = `uxc is a shared canvas for showing images to a person and reading their feedback.
+Files hold sections; sections hold images in an automatic grid (you never position images inside a section).
+Images can also sit loose on the canvas at x/y, but prefer sections.
+
+- Ids are yours to choose: short, lowercase, meaningful slugs (e.g. "settings-dark-empty"). Remember them so you can refer to images later without looking them up.
+- Titles must stand on their own and say exactly what the image shows, in plain words: "Settings dialog, dark mode, no API keys added". No marketing words, no "showcasing", no emoji.
+- Descriptions are optional. Only add one when something important does not fit in the title.
+- One section per question or group. Place related sections next to each other with \`place\` (right/below of another section). Leave unrelated groups far apart.
+- Retina screenshots: pass scale: 2 so they show at their real size.
+- The person comments by clicking (point) or dragging (area) on the canvas. Call list_comments to read feedback, view_comments to see what each comment points at, and mark_comments with "addressed" once you have acted on one.
+- Use view to look at the canvas yourself before telling the person it is ready.
+- Link the person to the canvas with the url returned by tools.`
+
+const sideSchema = z.enum(["right", "below", "left", "above"])
+const positionSchema = {
+  index: z.number().int().min(0).optional().describe("Insert at this 0-based position in the section"),
+  after: z.string().optional().describe("Insert after this image id"),
+  before: z.string().optional().describe("Insert before this image id"),
+}
+
+const fileArg = z.string().describe("File id")
+
+type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
+type Result = { content: Content[]; isError?: boolean }
+
+const text = (t: string): Result => ({ content: [{ type: "text", text: t }] })
+const png = (buf: Buffer): Content => ({ type: "image", data: buf.toString("base64"), mimeType: "image/png" })
+
+export const fileUrl = (file: string, focus?: string) =>
+  `${PUBLIC_URL}/f/${encodeURIComponent(file)}${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`
+
+function ago(ts: number) {
+  const s = Math.round((Date.now() - ts) / 1000)
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.round(s / 60)}m ago`
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`
+  return `${Math.round(s / 86400)}d ago`
+}
+
+function describeImage(image: Image, extra = "") {
+  const size = `${image.width}×${image.height}${image.scale !== 1 ? ` @${image.scale}x` : ""}`
+  const parts = [`${image.id} — "${image.title}" (${size})`]
+  if (image.tags.length) parts.push(`tags: ${image.tags.join(", ")}`)
+  if (extra) parts.push(extra)
+  let line = parts.join(" · ")
+  if (image.description) line += `\n      ${image.description}`
+  return line
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`
+
+function describeComment(c: Comment, images: Map<string, Image>) {
+  const a = c.anchor
+  const area = a.w !== undefined && a.h !== undefined
+  let where: string
+  if (a.image) {
+    const image = images.get(a.image)
+    const title = image ? ` "${image.title}"` : " (image was removed)"
+    if (area) {
+      where = `area on ${a.image}${title}: x ${pct(a.x)}–${pct(a.x + a.w!)}, y ${pct(a.y)}–${pct(a.y + a.h!)}`
+      if (image) where += ` (pixels ${Math.round(a.x * image.width)},${Math.round(a.y * image.height)} to ${Math.round((a.x + a.w!) * image.width)},${Math.round((a.y + a.h!) * image.height)})`
+    } else {
+      where = `point on ${a.image}${title} at x ${pct(a.x)}, y ${pct(a.y)}`
+      if (image) where += ` (pixel ${Math.round(a.x * image.width)},${Math.round(a.y * image.height)})`
+    }
+  } else {
+    where = area
+      ? `area on the canvas at ${Math.round(a.x)},${Math.round(a.y)} size ${Math.round(a.w!)}×${Math.round(a.h!)}`
+      : `point on the canvas at ${Math.round(a.x)},${Math.round(a.y)}`
+  }
+  const edited = c.updatedAt - c.createdAt > 1000 ? `, edited ${ago(c.updatedAt)}` : ""
+  return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${where}\n  "${c.body}"`
+}
+
+async function loadSource(source: { path?: string; url?: string; data?: string }) {
+  if (source.path) {
+    const path = source.path.replace(/^~(?=\/|$)/, homedir())
+    const file = Bun.file(path)
+    if (!(await file.exists())) throw new store.UserError(`File not found: ${source.path}`)
+    return new Uint8Array(await file.arrayBuffer())
+  }
+  if (source.url) {
+    const res = await fetch(source.url)
+    if (!res.ok) throw new store.UserError(`Could not download ${source.url}: ${res.status}`)
+    return new Uint8Array(await res.arrayBuffer())
+  }
+  if (source.data) {
+    const b64 = source.data.replace(/^data:[^;]+;base64,/, "")
+    return new Uint8Array(Buffer.from(b64, "base64"))
+  }
+  throw new store.UserError("Each image needs path, url or data.")
+}
+
+function overview(file: string) {
+  const meta = store.requireFile(file)
+  const sections = store.listSections(file)
+  const images = store.listImages(file)
+  const comments = store.listComments(file)
+  const lay = store.docLayout(file)
+  const counts = { open: 0, read: 0, addressed: 0 }
+  const perImage = new Map<string, { open: number; read: number }>()
+  for (const c of comments) {
+    counts[c.status]++
+    if (c.anchor.image && c.status !== "addressed") {
+      const p = perImage.get(c.anchor.image) ?? { open: 0, read: 0 }
+      p[c.status]++
+      perImage.set(c.anchor.image, p)
+    }
+  }
+  const commentNote = (id: string) => {
+    const p = perImage.get(id)
+    if (!p) return ""
+    return [p.open && `${p.open} open`, p.read && `${p.read} read`].filter(Boolean).join(", ") + " comments"
+  }
+  const lines = [
+    `${meta.name} (${meta.id}) — ${sections.length} sections, ${images.length} images`,
+    `Comments: ${counts.open} open, ${counts.read} read, ${counts.addressed} addressed`,
+    `URL: ${fileUrl(file)}`,
+    "",
+  ]
+  for (const s of sections) {
+    const r = lay.sections.get(s.id)!
+    const place = s.place ? `${s.place.side} ${s.place.to}` : `at ${Math.round(s.x)},${Math.round(s.y)}`
+    const list = images.filter((i) => i.section === s.id).sort((a, b) => a.order - b.order)
+    lines.push(
+      `Section ${s.id} — "${s.title}" · ${s.columns} columns × ${s.cellWidth} · ${place} · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}`,
+    )
+    if (!list.length) lines.push("    (empty)")
+    list.forEach((image, i) => lines.push(`  ${i}. ${describeImage(image, commentNote(image.id))}`))
+    lines.push("")
+  }
+  const loose = images.filter((i) => !i.section || !sections.some((s) => s.id === i.section))
+  if (loose.length) {
+    lines.push("Loose images")
+    for (const image of loose) {
+      lines.push(`  - ${describeImage(image, [`at ${Math.round(image.x)},${Math.round(image.y)}`, commentNote(image.id)].filter(Boolean).join(" · "))}`)
+    }
+  }
+  return lines.join("\n").trimEnd()
+}
+
+function log(tool: string, args: unknown, ok: boolean, result: string, ms: number) {
+  const clean = JSON.stringify(args, (key, value) =>
+    key === "data" && typeof value === "string" ? `<${value.length} chars>` : value,
+  )
+  db.query("insert into mcp_log (ts, tool, args, ok, result, ms) values (?, ?, ?, ?, ?, ?)").run(
+    Date.now(),
+    tool,
+    clean,
+    ok ? 1 : 0,
+    result.slice(0, 4000),
+    ms,
+  )
+}
+
+function createServer() {
+  const server = new McpServer({ name: "uxc", version: "0.1.0" }, { instructions: INSTRUCTIONS })
+
+  const tool = <S extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    schema: S,
+    run: (args: z.infer<z.ZodObject<S>>) => Promise<Result> | Result,
+    readOnly = false,
+  ) => {
+    server.registerTool(name, { description, inputSchema: schema, annotations: { readOnlyHint: readOnly } }, (async (args: any) => {
+      const start = performance.now()
+      try {
+        const result = await run(args)
+        const summary = result.content.map((c) => (c.type === "text" ? c.text : "<image>")).join("\n")
+        log(name, args, true, summary, Math.round(performance.now() - start))
+        return result
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log(name, args, false, message, Math.round(performance.now() - start))
+        if (!(error instanceof store.UserError)) console.error(error)
+        return { content: [{ type: "text", text: message }], isError: true }
+      }
+    }) as any)
+  }
+
+  tool("list_files", "List canvas files, most recently changed first.", {}, () => {
+    const files = store.listFiles()
+    if (!files.length) return text("No files yet. Create one with create_file.")
+    return text(files.map((f) => `${f.id} — "${f.name}" · changed ${ago(f.updatedAt)} · ${fileUrl(f.id)}`).join("\n"))
+  }, true)
+
+  tool(
+    "create_file",
+    "Create a canvas file. Use one file per project or review (e.g. \"desktop-audit\").",
+    { name: z.string().min(1).describe("Human name, e.g. \"Desktop app audit\""), id: z.string().optional().describe("Slug id; generated from name if omitted") },
+    ({ name, id }) => {
+      const file = store.createFile({ name, id })
+      return text(`Created ${file.id}. ${fileUrl(file.id)}`)
+    },
+  )
+
+  tool("rename_file", "Rename a file.", { file: fileArg, name: z.string().min(1) }, ({ file, name }) => {
+    store.renameFile(file, name)
+    return text(`Renamed ${file} to "${name}".`)
+  })
+
+  tool(
+    "overview",
+    "Text outline of a file: sections in order with their images (id, title, size, tags), placement and comment counts. Cheap; call it first.",
+    { file: fileArg },
+    ({ file }) => text(overview(file)),
+    true,
+  )
+
+  tool(
+    "view",
+    "Render part of the canvas to an image, as the person sees it, with numbered comment markers. Pick one of section, images or rect; with none, renders the whole file.",
+    {
+      file: fileArg,
+      section: z.string().optional(),
+      images: z.array(z.string()).optional(),
+      rect: z.object({ x: z.number(), y: z.number(), w: z.number().positive(), h: z.number().positive() }).optional().describe("World coordinates"),
+      width: z.number().int().min(200).max(1800).optional().describe("Output width in pixels, default 1600"),
+      comments: z.boolean().optional().describe("Draw comment markers, default true"),
+    },
+    async ({ file, section, images, rect, width, comments }) => {
+      const out = await renderView(file, { section, images, rect }, { width, comments })
+      const legend = out.legend.length ? `\nComments shown:\n${out.legend.join("\n")}` : ""
+      return { content: [png(out.png), { type: "text", text: `${out.width}×${out.height}${legend}` }] }
+    },
+    true,
+  )
+
+  tool(
+    "get_image",
+    "Get one image at up to 1800px, or a zoomed-in region of it. Optionally draws its comments on it.",
+    {
+      file: fileArg,
+      id: z.string(),
+      region: z
+        .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().gt(0).max(1), h: z.number().gt(0).max(1) })
+        .optional()
+        .describe("Crop as 0–1 fractions of the image"),
+      comments: z.boolean().optional().describe("Draw comment markers, default false"),
+    },
+    async ({ file, id, region, comments }) => {
+      const image = store.requireImage(file, id)
+      const list = comments ? store.listComments(file).filter((c) => c.anchor.image === id) : []
+      const out = await renderImage(file, image, { region, comments: list })
+      const legend = out.legend.length ? `\nComments:\n${out.legend.join("\n")}` : ""
+      return { content: [png(out.png), { type: "text", text: describeImage(image) + legend }] }
+    },
+    true,
+  )
+
+  tool(
+    "add_images",
+    "Add images to a section (in order, at the end unless index/after/before is given) or loose on the canvas at x/y. Each image needs a source (path, url or base64 data) and a title.",
+    {
+      file: fileArg,
+      section: z.string().optional().describe("Section id. Omit to place loose images (then each needs x and y)"),
+      ...positionSchema,
+      images: z
+        .array(
+          z.object({
+            id: z.string().optional().describe("Your slug for this image; generated from the title if omitted"),
+            path: z.string().optional().describe("Local file path"),
+            url: z.string().optional(),
+            data: z.string().optional().describe("Base64 or data URL"),
+            title: z.string().min(1),
+            description: z.string().optional(),
+            tags: z.array(z.string()).optional(),
+            source: z.string().optional().describe("Where it came from: route, prompt, command, session…"),
+            scale: z.number().positive().optional().describe("Pixel density, 2 for retina screenshots"),
+            x: z.number().optional(),
+            y: z.number().optional(),
+          }),
+        )
+        .min(1),
+    },
+    async ({ file, section, index, after, before, images }) => {
+      store.requireFile(file)
+      if (section) store.requireSection(file, section)
+      const inputs: store.ImageInput[] = []
+      for (const image of images) {
+        const asset = await ingest(await loadSource(image))
+        inputs.push({ ...image, asset })
+      }
+      const added = store.addImages(file, inputs, { section, index, after, before })
+      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}\n${fileUrl(file, section ?? added[0]?.id)}`)
+    },
+  )
+
+  tool(
+    "update_images",
+    "Change titles, descriptions, tags, source, scale or ids of images. Comments follow a renamed id.",
+    {
+      file: fileArg,
+      images: z
+        .array(
+          z.object({
+            id: z.string(),
+            newId: z.string().optional(),
+            title: z.string().min(1).optional(),
+            description: z.string().optional(),
+            tags: z.array(z.string()).optional(),
+            source: z.string().optional(),
+            scale: z.number().positive().optional(),
+          }),
+        )
+        .min(1),
+    },
+    ({ file, images }) => {
+      const updated = store.updateImages(file, images)
+      return text(updated.map((i) => describeImage(i)).join("\n"))
+    },
+  )
+
+  tool(
+    "move_images",
+    "Reorder images within a section, move them to another section, or take them out of sections (section: null with x/y). The ids keep the order given.",
+    {
+      file: fileArg,
+      ids: z.array(z.string()).min(1),
+      section: z.string().nullable(),
+      ...positionSchema,
+      x: z.number().optional(),
+      y: z.number().optional(),
+    },
+    ({ file, ids, section, index, after, before, x, y }) => {
+      if (section === null) {
+        if (x === undefined || y === undefined) throw new store.UserError("Loose images need x and y.")
+        store.moveImages(file, ids, { section: null, x, y })
+      } else store.moveImages(file, ids, { section, index, after, before })
+      return text(`Moved ${ids.length}.\n\n${overview(file)}`)
+    },
+  )
+
+  tool(
+    "remove_images",
+    "Delete images from the file. Their comments stay, marked as on a removed image.",
+    { file: fileArg, ids: z.array(z.string()).min(1) },
+    ({ file, ids }) => {
+      store.removeImages(file, ids)
+      return text(`Removed ${ids.join(", ")}.`)
+    },
+  )
+
+  tool(
+    "upsert_section",
+    `Create a section, or update one by id. Sections lay out their images in a grid: columns × cellWidth (world units), images keep their natural size up to cellWidth. Height grows with content.
+Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.`,
+    {
+      file: fileArg,
+      id: z.string().optional().describe("Section slug; generated from the title if omitted"),
+      title: z.string().optional().describe("Required when creating"),
+      columns: z.number().int().min(1).max(40).optional().describe("Default 4"),
+      cellWidth: z.number().min(40).max(8000).optional().describe("Max image width, default 480"),
+      gap: z.number().min(0).max(1000).optional().describe("Space between images, default 48"),
+      place: z
+        .object({ to: z.string().describe("Another section id"), side: sideSchema, gap: z.number().min(0).optional().describe("Default 160") })
+        .nullable()
+        .optional(),
+      x: z.number().optional(),
+      y: z.number().optional(),
+    },
+    ({ file, ...input }) => {
+      const existed = input.id ? !!store.getSection(file, input.id) : false
+      const section = store.upsertSection(file, input)
+      const r = store.docLayout(file).sections.get(section.id)!
+      return text(
+        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns × ${section.cellWidth} · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${fileUrl(file, section.id)}`,
+      )
+    },
+  )
+
+  tool(
+    "remove_section",
+    "Delete a section. Its images are deleted too unless keepImages is true (then they stay loose where they were).",
+    { file: fileArg, id: z.string(), keepImages: z.boolean().optional() },
+    ({ file, id, keepImages }) => {
+      const out = store.removeSection(file, id, keepImages ?? false)
+      return text(`Removed ${id} (${out.images} images ${keepImages ? "kept loose" : "deleted"}).`)
+    },
+  )
+
+  tool(
+    "search_images",
+    "Find images across all files (or one file) by words in their id, title, description, tags or source. Use it to find earlier screenshots or generated images.",
+    {
+      query: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+      file: z.string().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+    ({ query, tags, file, limit }) => {
+      const results = store.searchImages({ text: query, tags, file, limit })
+      if (!results.length) return text("Nothing found.")
+      return text(results.map((r) => `${r.file}/${describeImage(r.image, r.image.section ? `in ${r.image.section}` : "loose")}`).join("\n"))
+    },
+    true,
+  )
+
+  tool(
+    "list_comments",
+    `Read the person's comments. Default: everything not yet addressed. Open comments are marked "read" when you list them (pass markRead: false to only peek). A comment the person edits goes back to "open".`,
+    {
+      file: fileArg,
+      status: z.enum(["unaddressed", "open", "read", "addressed", "all"]).optional(),
+      image: z.string().optional().describe("Only comments on this image"),
+      section: z.string().optional().describe("Only comments on images in this section"),
+      markRead: z.boolean().optional(),
+    },
+    ({ file, status = "unaddressed", image, section, markRead = true }) => {
+      store.requireFile(file)
+      const images = new Map(store.listImages(file).map((i) => [i.id, i]))
+      let list = store.listComments(file)
+      if (status === "unaddressed") list = list.filter((c) => c.status !== "addressed")
+      else if (status !== "all") list = list.filter((c) => c.status === status)
+      if (image) list = list.filter((c) => c.anchor.image === image)
+      if (section) list = list.filter((c) => c.anchor.image && images.get(c.anchor.image)?.section === section)
+      if (!list.length) return text(`No ${status === "all" ? "" : status + " "}comments.`)
+      const body = list.map((c) => describeComment(c, images)).join("\n\n")
+      const open = list.filter((c) => c.status === "open").map((c) => c.id)
+      if (markRead && open.length) store.setCommentStatus(file, open, "read")
+      return text(`${list.length} comments${markRead && open.length ? ` (${open.length} now marked read)` : ""}:\n\n${body}\n\nUse view_comments to see what they point at.`)
+    },
+  )
+
+  tool(
+    "view_comments",
+    "See what comments point at: for each comment, a crop of its image around the point or area with the marker drawn on.",
+    { file: fileArg, ids: z.array(z.string()).min(1).max(12) },
+    async ({ file, ids }) => {
+      store.requireFile(file)
+      const images = new Map(store.listImages(file).map((i) => [i.id, i]))
+      const content: Content[] = []
+      for (const id of ids) {
+        const comment = store.getComment(file, id)
+        if (!comment) {
+          content.push({ type: "text", text: `[${id}] not found` })
+          continue
+        }
+        const image = comment.anchor.image ? images.get(comment.anchor.image) : null
+        if (image) {
+          const out = await renderComment(file, comment, image)
+          content.push(png(out.png))
+        } else if (!comment.anchor.image) {
+          const a = comment.anchor
+          const w = Math.max(a.w ?? 0, 600)
+          const h = Math.max(a.h ?? 0, 400)
+          const rect = { x: a.x + (a.w ?? 0) / 2 - w / 2, y: a.y + (a.h ?? 0) / 2 - h / 2 - LABEL_SPACE, w, h }
+          const out = await renderView(file, { rect }, { width: 1000 })
+          content.push(png(out.png))
+        }
+        content.push({ type: "text", text: describeComment(comment, images) })
+      }
+      return { content }
+    },
+    true,
+  )
+
+  tool(
+    "mark_comments",
+    `Set comment status: "addressed" once you've acted on it, "read" if seen but not done, "open" to put it back.`,
+    { file: fileArg, ids: z.array(z.string()).min(1), status: z.enum(["open", "read", "addressed"]) },
+    ({ file, ids, status }) => {
+      store.setCommentStatus(file, ids, status)
+      return text(`Marked ${ids.length} as ${status}.`)
+    },
+  )
+
+  return server
+}
+
+export async function handleMcp(req: Request): Promise<Response> {
+  const server = createServer()
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+  await server.connect(transport)
+  const res = await transport.handleRequest(req)
+  return res
+}
