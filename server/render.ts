@@ -1,5 +1,5 @@
 import sharp, { type OverlayOptions } from "sharp"
-import { anchorRect, intersects, LABEL_SPACE, type Rect } from "../shared/layout"
+import { anchorRect, intersects, LABEL_SPACE, SECTION_PAD_TOP, type Rect } from "../shared/layout"
 import type { Comment, Image } from "../shared/types"
 import { getAsset, pickTier } from "./assets"
 import { docLayout, getSection, listComments, listImages, listSections, requireFile, UserError } from "./store"
@@ -58,9 +58,9 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     const r = lay.sections.get(s.id)!
     if (!intersects(r, view)) continue
     under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" rx="6" fill="${SECTION_FILL}" stroke="${SECTION_STROKE}"/>`)
-    const size = Math.max(11, Math.min(28, 22 * scale * 2))
+    const size = Math.max(11, Math.min(22, SECTION_PAD_TOP * scale * 0.3))
     const label = esc(truncate(`${s.title}  [${s.id}]`, r.w * scale - 24, size))
-    over.push(`<text x="${sx(r.x) + 12}" y="${sy(r.y) + size + 10}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
+    over.push(`<text x="${sx(r.x) + 12}" y="${sy(r.y) + size + 8}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
   }
 
   const layers: OverlayOptions[] = []
