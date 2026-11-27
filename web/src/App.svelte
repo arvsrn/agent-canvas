@@ -20,7 +20,7 @@
   $effect(() => {
     const onPop = () => (path = location.pathname)
     window.addEventListener("popstate", onPop)
-    window.addEventListener("uxc:navigate", ((e: CustomEvent<string>) => navigate(e.detail)) as EventListener)
+    window.addEventListener("agent-canvas:navigate", ((e: CustomEvent<string>) => navigate(e.detail)) as EventListener)
     return () => window.removeEventListener("popstate", onPop)
   })
 
@@ -57,7 +57,7 @@
   })
 
   $effect(() => {
-    document.title = doc.file ? `${doc.file.name} · uxc` : "uxc"
+    document.title = doc.file ? `${doc.file.name} · agent-canvas` : "agent-canvas"
   })
 
   $effect(() => {

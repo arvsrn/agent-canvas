@@ -10,7 +10,7 @@ const ANIMALS = [
   "Narwhal", "Ferret", "Fox", "Owl", "Seal", "Tapir", "Yak", "Ibis", "Marten", "Quokka", "Bison", "Crane",
 ]
 
-const KEY = "uxc.identity"
+const KEY = "agent-canvas.identity"
 
 function load(): { id: string; name: string } {
   try {

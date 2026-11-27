@@ -98,13 +98,13 @@ function save() {
   const file = doc.fileId
   if (!file) return
   saveTimer = setTimeout(() => {
-    localStorage.setItem(`uxc.camera.${file}`, JSON.stringify(view.camera))
+    localStorage.setItem(`agent-canvas.camera.${file}`, JSON.stringify(view.camera))
   }, 250)
 }
 
 export function restore(file: string): boolean {
   try {
-    const saved = JSON.parse(localStorage.getItem(`uxc.camera.${file}`) ?? "")
+    const saved = JSON.parse(localStorage.getItem(`agent-canvas.camera.${file}`) ?? "")
     if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y) && saved?.scale > 0) {
       setCamera(saved)
       return true

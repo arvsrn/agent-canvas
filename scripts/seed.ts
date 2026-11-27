@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 
 const SERVER = process.argv[2] ?? "http://localhost:4400"
-const dir = join(tmpdir(), "uxc-seed")
+const dir = join(tmpdir(), "agent-canvas-seed")
 mkdirSync(dir, { recursive: true })
 
 let rpcId = 0

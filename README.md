@@ -1,4 +1,4 @@
-# uxc
+# agent-canvas
 
 A shared canvas where agents put images and people leave comments on them.
 
@@ -16,7 +16,7 @@ bun scripts/seed.ts  # optional demo canvases
 
 Open http://localhost:4401.
 
-Production: `bun run build && UXC_PUBLIC_URL=https://… bun run start` serves the web app and API from one port (`PORT`, default 4400). Data lives in `./data` (`UXC_DATA` to change).
+Production: `bun run build && AGENT_CANVAS_PUBLIC_URL=https://… bun run start` serves the web app and API from one port (`PORT`, default 4400). Data lives in `./data` (`AGENT_CANVAS_DATA` to change).
 
 ## Connect an agent
 
@@ -25,10 +25,10 @@ MCP endpoint: `http://localhost:4400/mcp` (streamable HTTP, no auth).
 OpenCode (`~/.config/opencode/opencode.json`):
 
 ```json
-{ "mcp": { "uxc": { "type": "remote", "url": "http://localhost:4400/mcp" } } }
+{ "mcp": { "agent-canvas": { "type": "remote", "url": "http://localhost:4400/mcp" } } }
 ```
 
-The agent guide is in `skill/uxc/SKILL.md`. Short instructions are also sent by the MCP server itself.
+The agent guide is in `skill/agent-canvas/SKILL.md`. Short instructions are also sent by the MCP server itself.
 
 Images can also be uploaded without MCP:
 
@@ -52,5 +52,9 @@ curl -F image=@shot.png -F title="Settings dialog, dark mode" -F section=dialogs
 Reviewing agent behaviour:
 
 ```sh
-sqlite3 data/uxc.sqlite "select datetime(ts/1000,'unixepoch'), tool, ok, args from mcp_log order by id desc limit 50"
+sqlite3 data/agent-canvas.sqlite "select datetime(ts/1000,'unixepoch'), tool, ok, args from mcp_log order by id desc limit 50"
 ```
+
+## License
+
+MIT

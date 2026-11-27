@@ -9,9 +9,9 @@ import { db } from "./db"
 import { renderComment, renderImage, renderView } from "./render"
 import * as store from "./store"
 
-export const PUBLIC_URL = process.env.UXC_PUBLIC_URL ?? "http://localhost:4401"
+export const PUBLIC_URL = process.env.AGENT_CANVAS_PUBLIC_URL ?? "http://localhost:4401"
 
-export const INSTRUCTIONS = `uxc is a shared canvas for showing images to a person and reading their feedback.
+export const INSTRUCTIONS = `agent-canvas is a shared canvas for showing images to a person and reading their feedback.
 Files hold sections; sections hold images in an automatic grid (you never position images inside a section).
 Images can also sit loose on the canvas at x/y, but prefer sections.
 
@@ -167,7 +167,7 @@ function log(tool: string, args: unknown, ok: boolean, result: string, ms: numbe
 }
 
 function createServer() {
-  const server = new McpServer({ name: "uxc", version: "0.1.0" }, { instructions: INSTRUCTIONS })
+  const server = new McpServer({ name: "agent-canvas", version: "0.1.0" }, { instructions: INSTRUCTIONS })
 
   const tool = <S extends z.ZodRawShape>(
     name: string,

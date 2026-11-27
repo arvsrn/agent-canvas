@@ -169,4 +169,4 @@ const server = Bun.serve<Conn>({
   },
 })
 
-console.log(`uxc server on http://localhost:${server.port}  (MCP: http://localhost:${server.port}/mcp)`)
+console.log(`agent-canvas server on http://localhost:${server.port}  (MCP: http://localhost:${server.port}/mcp)`)

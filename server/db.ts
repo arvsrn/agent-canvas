@@ -2,11 +2,11 @@ import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 
-export const DATA_DIR = resolve(process.env.UXC_DATA ?? join(import.meta.dir, "..", "data"))
+export const DATA_DIR = resolve(process.env.AGENT_CANVAS_DATA ?? join(import.meta.dir, "..", "data"))
 export const ASSET_DIR = join(DATA_DIR, "assets")
 mkdirSync(ASSET_DIR, { recursive: true })
 
-export const db = new Database(join(DATA_DIR, "uxc.sqlite"), { create: true })
+export const db = new Database(join(DATA_DIR, "agent-canvas.sqlite"), { create: true })
 db.exec("PRAGMA journal_mode = WAL")
 db.exec("PRAGMA foreign_keys = ON")
 

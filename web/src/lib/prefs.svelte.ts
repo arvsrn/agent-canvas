@@ -1,4 +1,4 @@
-const KEY = "uxc.prefs"
+const KEY = "agent-canvas.prefs"
 
 export type Theme = "system" | "light" | "dark"
 

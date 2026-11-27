@@ -1,13 +1,13 @@
 ---
-name: uxc
-description: Use when showing images to the person on the uxc canvas (screenshots for a UI audit, generated images, design options), when storing images to find later, or when the person says they left comments on the canvas.
+name: agent-canvas
+description: Use when showing images to the person on agent-canvas (screenshots for a UI audit, generated images, design options), when storing images to find later, or when the person says they left comments on the canvas.
 ---
 
-# uxc canvas
+# agent-canvas
 
-uxc is a shared canvas. You put images on it, the person reviews them and leaves comments by clicking (a point) or dragging (an area) on the images. The canvas is the source of truth: any session can pick up where another left off by reading it. Nothing gets sent to the chat.
+agent-canvas is a shared canvas. You put images on it, the person reviews them and leaves comments by clicking (a point) or dragging (an area) on the images. The canvas is the source of truth: any session can pick up where another left off by reading it. Nothing gets sent to the chat.
 
-The tools are on the `uxc` MCP server.
+The tools are on the `agent-canvas` MCP server.
 
 ## Structure
 
