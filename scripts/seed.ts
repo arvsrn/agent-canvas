@@ -70,7 +70,7 @@ async function screenshot(name: string, t: Theme, opts: { title: string; dialog?
 <text x="344" y="${H - 70}" font-size="15" fill="${t.muted}">Ask anything…</text>
 ${dialog}${toast}</svg>`
   const path = join(dir, `${name}.png`)
-  await sharp(Buffer.from(svg)).png().toFile(path)
+  await sharp(Buffer.from(svg)).withMetadata({ density: 144 }).png().toFile(path)
   return path
 }
 
@@ -80,7 +80,7 @@ async function small(name: string, t: Theme, w: number, h: number, title: string
 <text x="16" y="30" font-size="14" font-weight="600" fill="${t.text}">${esc(title)}</text>
 ${Array.from({ length: Math.floor((h - 50) / 28) }, (_, i) => `<rect x="16" y="${48 + i * 28}" width="${w - 32 - ((i * 37) % 60)}" height="10" rx="5" fill="${t.line}"/>`).join("")}</svg>`
   const path = join(dir, `${name}.png`)
-  await sharp(Buffer.from(svg)).png().toFile(path)
+  await sharp(Buffer.from(svg)).withMetadata({ density: 144 }).png().toFile(path)
   return path
 }
 
@@ -91,10 +91,10 @@ if (files.includes("desktop-audit ")) {
 }
 
 await call("create_file", { id: "desktop-audit", name: "Desktop app audit" })
-await call("upsert_section", { file: "desktop-audit", id: "dialogs-light", title: "Dialogs, light mode", columns: 3, cellWidth: 720, gap: 64 })
-await call("upsert_section", { file: "desktop-audit", id: "dialogs-dark", title: "Dialogs, dark mode", columns: 3, cellWidth: 720, gap: 64, place: { to: "dialogs-light", side: "right", gap: 240 } })
-await call("upsert_section", { file: "desktop-audit", id: "toasts", title: "Toasts and small popovers", columns: 6, cellWidth: 360, gap: 48, place: { to: "dialogs-light", side: "below", gap: 240 } })
-await call("upsert_section", { file: "desktop-audit", id: "empty-states", title: "Empty states", columns: 2, cellWidth: 720, place: { to: "toasts", side: "right", gap: 240 } })
+await call("upsert_section", { file: "desktop-audit", id: "dialogs-light", title: "Dialogs, light mode", columns: 3, gap: 64 })
+await call("upsert_section", { file: "desktop-audit", id: "dialogs-dark", title: "Dialogs, dark mode", columns: 3, gap: 64, place: { to: "dialogs-light", side: "right", gap: 240 } })
+await call("upsert_section", { file: "desktop-audit", id: "toasts", title: "Toasts and small popovers", columns: 6, gap: 48, place: { to: "dialogs-light", side: "below", gap: 240 } })
+await call("upsert_section", { file: "desktop-audit", id: "empty-states", title: "Empty states", columns: 2, place: { to: "toasts", side: "right", gap: 240 } })
 
 const dialogs = [
   { id: "delete-session", title: "Delete session confirmation", dialog: { title: "Delete this session?", body: ["This removes the session and its history.", "You can't undo this."], danger: true } },
@@ -114,7 +114,6 @@ for (const [theme, t, section] of [["light", LIGHT, "dialogs-light"], ["dark", D
       title: `${d.title}, ${theme} mode`,
       tags: ["dialog", theme],
       source: "desktop app, macOS, 1440×900 window",
-      scale: 2,
     })
   }
   await call("add_images", { file: "desktop-audit", section, images })
@@ -128,7 +127,6 @@ for (const [i, label] of ["Link copied", "Session deleted", "Couldn't reach the 
     path: await small(`toast-${i}`, t, 320, 72 + (i % 3) * 40, label),
     title: `Toast: "${label}", ${i % 2 ? "dark" : "light"} mode`,
     tags: ["toast"],
-    scale: 2,
   })
 }
 await call("add_images", { file: "desktop-audit", section: "toasts", images: toasts })
@@ -137,8 +135,8 @@ await call("add_images", {
   file: "desktop-audit",
   section: "empty-states",
   images: [
-    { id: "empty-no-sessions", path: await screenshot("empty-1", LIGHT, { title: "No sessions yet", sessions: 0 }), title: "Main window, no sessions yet, light mode", scale: 2 },
-    { id: "empty-no-sessions-dark", path: await screenshot("empty-2", DARK, { title: "No sessions yet", sessions: 0 }), title: "Main window, no sessions yet, dark mode", scale: 2 },
+    { id: "empty-no-sessions", path: await screenshot("empty-1", LIGHT, { title: "No sessions yet", sessions: 0 }), title: "Main window, no sessions yet, light mode" },
+    { id: "empty-no-sessions-dark", path: await screenshot("empty-2", DARK, { title: "No sessions yet", sessions: 0 }), title: "Main window, no sessions yet, dark mode" },
   ],
 })
 
@@ -149,7 +147,6 @@ await call("add_images", {
       id: "loose-error-toast",
       path: await screenshot("loose", LIGHT, { title: "Fix login bug", toast: "Couldn't reach the server" }),
       title: "Main window with connection error toast (not sorted yet)",
-      scale: 2,
       x: -1800,
       y: 0,
     },
@@ -157,7 +154,7 @@ await call("add_images", {
 })
 
 await call("create_file", { id: "generated-icons", name: "Generated app icons" })
-await call("upsert_section", { file: "generated-icons", id: "round-1", title: "Round 1, gradient squircles", columns: 4, cellWidth: 256 })
+await call("upsert_section", { file: "generated-icons", id: "round-1", title: "Round 1, gradient squircles", columns: 4 })
 const icons = []
 for (let i = 0; i < 8; i++) {
   const hue = i * 45

@@ -24,7 +24,6 @@ for (let s = 0; s < SECTIONS; s++) {
     id: `s${s}`,
     title: `Batch ${s + 1}`,
     columns: 10,
-    cellWidth: 400,
     ...(s === 0 ? { x: 0, y: 0 } : { place: { to: `s${s - 1}`, side: s % 2 ? "right" : "below", gap: 300 } }),
   })
 }

@@ -7,7 +7,7 @@ export const SECTION_PAD_TOP = 88
 export const LABEL_SPACE = 28
 export const EMPTY_SECTION = { w: 480, h: 240 }
 
-export const SECTION_DEFAULTS = { columns: 4, cellWidth: 480, gap: 48 }
+export const SECTION_DEFAULTS = { columns: 4, gap: 48 }
 export const PLACE_GAP = 160
 
 export type Layout = {
@@ -18,33 +18,41 @@ export type Layout = {
   bounds: Rect | null
 }
 
-/** Display size of an image in world units. Images are never scaled up past their natural size. */
-export function imageSize(image: Pick<Image, "width" | "height" | "scale">, maxWidth = Infinity) {
-  const natural = image.width / (image.scale || 1)
-  const w = Math.min(natural, maxWidth)
-  return { w, h: (image.height * w) / image.width }
+/** Size in canvas units, which are CSS pixels: a 2x screenshot is half its pixel size. */
+export function imageSize(image: Pick<Image, "width" | "height" | "scale">) {
+  const scale = image.scale || 1
+  return { w: image.width / scale, h: image.height / scale }
 }
 
 type Local = { w: number; h: number; images: [string, Rect][] }
 
+/** Grid with `columns` columns, each as wide as its widest image. Rows are as tall as their tallest image. */
 function measure(section: Section, images: Image[]): Local {
   const columns = Math.max(1, Math.floor(section.columns))
-  const { cellWidth, gap } = section
+  const { gap } = section
   if (images.length === 0) return { ...EMPTY_SECTION, images: [] }
   const used = Math.min(columns, images.length)
+  const sizes = images.map((image) => imageSize(image))
+  const widths = new Array<number>(used).fill(0)
+  sizes.forEach((size, i) => (widths[i % columns] = Math.max(widths[i % columns]!, size.w)))
+  const offsets: number[] = []
+  let x = SECTION_PAD
+  for (const w of widths) {
+    offsets.push(x)
+    x += w + gap
+  }
   const rects: [string, Rect][] = []
   let y = SECTION_PAD_TOP
   for (let start = 0; start < images.length; start += columns) {
-    const row = images.slice(start, start + columns)
     let rowHeight = 0
-    row.forEach((image, col) => {
-      const size = imageSize(image, cellWidth)
-      rects.push([image.id, { x: SECTION_PAD + col * (cellWidth + gap), y: y + LABEL_SPACE, w: size.w, h: size.h }])
+    for (let i = start; i < Math.min(start + columns, images.length); i++) {
+      const size = sizes[i]!
+      rects.push([images[i]!.id, { x: offsets[i - start]!, y: y + LABEL_SPACE, w: size.w, h: size.h }])
       rowHeight = Math.max(rowHeight, LABEL_SPACE + size.h)
-    })
+    }
     y += rowHeight + gap
   }
-  return { w: SECTION_PAD * 2 + used * cellWidth + (used - 1) * gap, h: y - gap + SECTION_PAD, images: rects }
+  return { w: x - gap + SECTION_PAD, h: y - gap + SECTION_PAD, images: rects }
 }
 
 export function layout(sectionList: Iterable<Section>, imageList: Iterable<Image>): Layout {

@@ -1,5 +1,5 @@
 import { ID_PATTERN, randomId, uniqueId } from "../shared/ids"
-import { layout, PLACE_GAP, SECTION_DEFAULTS } from "../shared/layout"
+import { imageSize, layout, PLACE_GAP, SECTION_DEFAULTS } from "../shared/layout"
 import type {
   Anchor,
   Author,
@@ -54,7 +54,6 @@ const toSection = (r: Row): Section => ({
   y: r.y,
   place: r.place ? JSON.parse(r.place) : null,
   columns: r.columns,
-  cellWidth: r.cell_width,
   gap: r.gap,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -191,7 +190,6 @@ export type SectionInput = {
   y?: number
   place?: { to: string; side: Placement["side"]; gap?: number } | null
   columns?: number
-  cellWidth?: number
   gap?: number
 }
 
@@ -216,7 +214,6 @@ export function upsertSection(file: string, input: SectionInput): Section {
       ...existing,
       title: input.title ?? existing.title,
       columns: input.columns ?? existing.columns,
-      cellWidth: input.cellWidth ?? existing.cellWidth,
       gap: input.gap ?? existing.gap,
       updatedAt: now,
     }
@@ -248,7 +245,6 @@ export function upsertSection(file: string, input: SectionInput): Section {
     y: input.y ?? 0,
     place: place ?? null,
     columns: input.columns ?? SECTION_DEFAULTS.columns,
-    cellWidth: input.cellWidth ?? SECTION_DEFAULTS.cellWidth,
     gap: input.gap ?? SECTION_DEFAULTS.gap,
     createdAt: now,
     updatedAt: now,
@@ -273,11 +269,11 @@ function wouldCycle(file: string, id: string, to: string) {
 
 function writeSection(file: string, s: Section) {
   db.query(
-    `insert into sections (file, id, title, x, y, place, columns, cell_width, gap, created_at, updated_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `insert into sections (file, id, title, x, y, place, columns, gap, created_at, updated_at)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      on conflict(file, id) do update set title = excluded.title, x = excluded.x, y = excluded.y, place = excluded.place,
-       columns = excluded.columns, cell_width = excluded.cell_width, gap = excluded.gap, updated_at = excluded.updated_at`,
-  ).run(file, s.id, s.title, s.x, s.y, s.place ? JSON.stringify(s.place) : null, s.columns, s.cellWidth, s.gap, s.createdAt, s.updatedAt)
+       columns = excluded.columns, gap = excluded.gap, updated_at = excluded.updated_at`,
+  ).run(file, s.id, s.title, s.x, s.y, s.place ? JSON.stringify(s.place) : null, s.columns, s.gap, s.createdAt, s.updatedAt)
 }
 
 export function removeSection(file: string, id: string, keepImages: boolean) {
@@ -386,7 +382,7 @@ export type ImageInput = {
   scale?: number
   x?: number
   y?: number
-  asset: { hash: string; width: number; height: number }
+  asset: { hash: string; width: number; height: number; scale: number }
 }
 
 export function addImages(file: string, inputs: ImageInput[], target: { section?: string } & Position): Image[] {
@@ -420,7 +416,7 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
         asset: input.asset.hash,
         width: input.asset.width,
         height: input.asset.height,
-        scale: input.scale ?? 1,
+        scale: input.scale ?? input.asset.scale,
         createdAt: now + i,
         updatedAt: now,
       }
@@ -521,7 +517,7 @@ export function moveImages(
       let x = target.x
       for (const image of images) {
         updateImageRow(file, { ...image, section: null, x, y: target.y, updatedAt: Date.now() })
-        x += image.width / (image.scale || 1) + 48
+        x += imageSize(image).w + 48
       }
     }
   })

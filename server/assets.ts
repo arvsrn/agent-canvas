@@ -1,4 +1,4 @@
-import sharp from "sharp"
+import sharp, { type Metadata } from "sharp"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { ASSET_DIR, db } from "./db"
@@ -6,7 +6,7 @@ import { ASSET_DIR, db } from "./db"
 export const TIERS = [256, 1024] as const
 export type Tier = (typeof TIERS)[number] | "full"
 
-export type Asset = { hash: string; width: number; height: number; mime: string }
+export type Asset = { hash: string; width: number; height: number; mime: string; scale: number }
 
 const MIME: Record<string, string> = {
   png: "image/png",
@@ -21,7 +21,7 @@ export function assetPath(hash: string, tier: Tier): string {
 }
 
 export function getAsset(hash: string): Asset | null {
-  return (db.query("select hash, width, height, mime from assets where hash = ?").get(hash) as Asset | null) ?? null
+  return (db.query("select hash, width, height, mime, scale from assets where hash = ?").get(hash) as Asset | null) ?? null
 }
 
 /** Stores an image by content hash with a 256px and 1024px version for zoomed-out views. */
@@ -44,16 +44,28 @@ export async function ingest(bytes: Uint8Array): Promise<Asset> {
     if (meta.width <= tier) continue
     await sharp(data).resize({ width: tier }).webp({ quality: 88 }).toFile(assetPath(hash, tier))
   }
-  const asset = { hash, width: meta.width, height: meta.height, mime: MIME[format]! }
-  db.query("insert into assets (hash, width, height, mime, bytes, created_at) values (?, ?, ?, ?, ?, ?)").run(
+  const asset = { hash, width: meta.width, height: meta.height, mime: MIME[format]!, scale: densityScale(meta) }
+  db.query("insert into assets (hash, width, height, mime, scale, bytes, created_at) values (?, ?, ?, ?, ?, ?, ?)").run(
     hash,
     asset.width,
     asset.height,
     asset.mime,
+    asset.scale,
     data.byteLength,
     Date.now(),
   )
   return asset
+}
+
+/**
+ * Pixel density from the file. macOS screenshots are PNGs that record 144 DPI for 2x displays.
+ * Only PNGs with a whole multiple of 72 DPI count: photos often claim 300 DPI for print, which says nothing about screens.
+ */
+function densityScale(meta: Metadata): number {
+  if (meta.format !== "png" || !meta.density) return 1
+  const ratio = meta.density / 72
+  const whole = Math.round(ratio)
+  return whole >= 2 && whole <= 4 && Math.abs(ratio - whole) < 0.05 ? whole : 1
 }
 
 /** Smallest stored file at least `want` pixels wide. */

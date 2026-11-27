@@ -12,7 +12,7 @@ The tools are on the `agent-canvas` MCP server.
 ## Structure
 
 - **File**: one per project or review ("desktop-audit", "onboarding-redesign"). Reuse an existing file when the work belongs to it; check `list_files` first.
-- **Section**: a titled group of images laid out in a grid. You choose `columns` and `cellWidth`; the section grows to fit. You never position images inside a section, you only order them (`index`, `after`, `before`).
+- **Section**: a titled group of images laid out in a grid. You choose `columns`; each column is as wide as its widest image and the section grows to fit. You never position images inside a section, you only order them (`index`, `after`, `before`).
 - **Image**: has an id, a title, and optionally a description, tags and source.
 - Loose images (no section, at x/y) are allowed for one-offs, but prefer sections.
 
@@ -39,7 +39,7 @@ Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon opti
 
 - One section per group the person will want to compare: one screen's states, one round of options, one theme.
 - `columns`: how many images side by side. 3–4 for full-window screenshots, 4–8 for small things (toasts, icons).
-- `cellWidth`: the max width per image in canvas units. Images never scale up, so small images keep their true size. For retina screenshots pass `scale: 2` on each image so they show at their real size.
+- Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
 - Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
 - Put unrelated groups far apart (absolute x/y, a few thousand units away), so they read as separate areas.
 

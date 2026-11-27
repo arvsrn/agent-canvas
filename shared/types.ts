@@ -17,7 +17,6 @@ export type Section = {
   y: number
   place: Placement | null
   columns: number
-  cellWidth: number
   gap: number
   createdAt: number
   updatedAt: number
@@ -36,6 +35,7 @@ export type Image = {
   asset: string
   width: number
   height: number
+  /** Pixel density: one canvas unit is one CSS pixel, so the image is width/scale units wide. */
   scale: number
   createdAt: number
   updatedAt: number

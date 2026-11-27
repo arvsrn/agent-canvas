@@ -25,7 +25,6 @@ create table if not exists sections (
   y real not null,
   place text,
   columns integer not null,
-  cell_width real not null,
   gap real not null,
   created_at integer not null,
   updated_at integer not null,
@@ -67,6 +66,7 @@ create table if not exists assets (
   width integer not null,
   height integer not null,
   mime text not null,
+  scale real not null default 1,
   bytes integer not null,
   created_at integer not null
 );
@@ -80,3 +80,8 @@ create table if not exists mcp_log (
   ms integer not null
 );
 `)
+
+// Migrations for databases created before a column changed.
+const columns = (table: string) => (db.query(`pragma table_info(${table})`).all() as { name: string }[]).map((c) => c.name)
+if (columns("sections").includes("cell_width")) db.exec("alter table sections drop column cell_width")
+if (!columns("assets").includes("scale")) db.exec("alter table assets add column scale real not null default 1")

@@ -19,7 +19,7 @@ Images can also sit loose on the canvas at x/y, but prefer sections.
 - Titles must stand on their own and say exactly what the image shows, in plain words: "Settings dialog, dark mode, no API keys added". No marketing words, no "showcasing", no emoji.
 - Descriptions are optional. Only add one when something important does not fit in the title.
 - One section per question or group. Place related sections next to each other with \`place\` (right/below of another section). Leave unrelated groups far apart.
-- Retina screenshots: pass scale: 2 so they show at their real size.
+- One canvas unit is one CSS pixel. Images show at their real size: a 2x screenshot takes half its pixel width. The density is read from PNG files that record it (macOS screenshots do); otherwise pass scale.
 - The person comments by clicking (point) or dragging (area) on the canvas. Call list_comments to read feedback, view_comments to see what each comment points at, and mark_comments with "addressed" once you have acted on one.
 - Use view to look at the canvas yourself before telling the person it is ready.
 - Link the person to the canvas with the url returned by tools.`
@@ -136,7 +136,7 @@ function overview(file: string) {
     const place = s.place ? `${s.place.side} ${s.place.to}` : `at ${Math.round(s.x)},${Math.round(s.y)}`
     const list = images.filter((i) => i.section === s.id).sort((a, b) => a.order - b.order)
     lines.push(
-      `Section ${s.id} — "${s.title}" · ${s.columns} columns × ${s.cellWidth} · ${place} · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}`,
+      `Section ${s.id} — "${s.title}" · ${s.columns} columns · ${place} · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}`,
     )
     if (!list.length) lines.push("    (empty)")
     list.forEach((image, i) => lines.push(`  ${i}. ${describeImage(image, commentNote(image.id))}`))
@@ -280,7 +280,7 @@ function createServer() {
             description: z.string().optional(),
             tags: z.array(z.string()).optional(),
             source: z.string().optional().describe("Where it came from: route, prompt, command, session…"),
-            scale: z.number().positive().optional().describe("Pixel density, 2 for retina screenshots"),
+            scale: z.number().positive().optional().describe("Pixel density (2 for a retina screenshot). Read from the PNG when it records one, otherwise 1"),
             x: z.number().optional(),
             y: z.number().optional(),
           }),
@@ -357,14 +357,13 @@ function createServer() {
 
   tool(
     "upsert_section",
-    `Create a section, or update one by id. Sections lay out their images in a grid: columns × cellWidth (world units), images keep their natural size up to cellWidth. Height grows with content.
+    `Create a section, or update one by id. Sections lay out their images in a grid with \`columns\` columns, each as wide as its widest image. Images always show at their real size. The section grows to fit.
 Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.`,
     {
       file: fileArg,
       id: z.string().optional().describe("Section slug; generated from the title if omitted"),
       title: z.string().optional().describe("Required when creating"),
       columns: z.number().int().min(1).max(40).optional().describe("Default 4"),
-      cellWidth: z.number().min(40).max(8000).optional().describe("Max image width, default 480"),
       gap: z.number().min(0).max(1000).optional().describe("Space between images, default 48"),
       place: z
         .object({ to: z.string().describe("Another section id"), side: sideSchema, gap: z.number().min(0).optional().describe("Default 160") })
@@ -378,7 +377,7 @@ Placement: "place" puts it next to another section (it follows that section when
       const section = store.upsertSection(file, input)
       const r = store.docLayout(file).sections.get(section.id)!
       return text(
-        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns × ${section.cellWidth} · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${fileUrl(file, section.id)}`,
+        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${fileUrl(file, section.id)}`,
       )
     },
   )
