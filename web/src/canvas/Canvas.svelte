@@ -381,7 +381,7 @@
     overflow: hidden;
     touch-action: none;
     user-select: none;
-    cursor: var(--comment-cursor);
+    cursor: var(--canvas-cursor);
     background: var(--canvas);
   }
   .canvas.grab {
