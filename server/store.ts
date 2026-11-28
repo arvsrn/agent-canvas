@@ -73,6 +73,7 @@ const toImage = (r: Row): Image => ({
   width: r.width,
   height: r.height,
   scale: r.scale,
+  displayWidth: r.display_width ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 })
@@ -417,7 +418,7 @@ function applyOrder(file: string, section: string, order: string[], quiet?: Set<
 function updateImageRow(file: string, image: Image, broadcast = true) {
   db.query(
     `update images set id = ?, section = ?, ord = ?, x = ?, y = ?, title = ?, description = ?, tags = ?, source = ?,
-     scale = ?, updated_at = ? where file = ? and id = ?`,
+     scale = ?, display_width = ?, updated_at = ? where file = ? and id = ?`,
   ).run(
     image.id,
     image.section,
@@ -429,6 +430,7 @@ function updateImageRow(file: string, image: Image, broadcast = true) {
     JSON.stringify(image.tags),
     image.source,
     image.scale,
+    image.displayWidth,
     image.updatedAt,
     file,
     image.id,
@@ -443,6 +445,7 @@ export type ImageInput = {
   tags?: string[]
   source?: string
   scale?: number
+  displayWidth?: number
   x?: number
   y?: number
   asset: { hash: string; width: number; height: number; scale: number }
@@ -481,12 +484,13 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
         width: input.asset.width,
         height: input.asset.height,
         scale: input.scale ?? input.asset.scale,
+        displayWidth: input.displayWidth ?? null,
         createdAt: now + i,
         updatedAt: now,
       }
       db.query(
-        `insert into images (file, id, section, ord, x, y, title, description, tags, source, asset, width, height, scale, created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `insert into images (file, id, section, ord, x, y, title, description, tags, source, asset, width, height, scale, display_width, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         file,
         image.id,
@@ -502,6 +506,7 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
         image.width,
         image.height,
         image.scale,
+        image.displayWidth,
         image.createdAt,
         image.updatedAt,
       )
@@ -524,6 +529,8 @@ export type ImagePatch = {
   tags?: string[]
   source?: string
   scale?: number
+  /** null goes back to the size from scale. */
+  displayWidth?: number | null
 }
 
 export function updateImages(file: string, patches: ImagePatch[]): Image[] {
@@ -545,6 +552,7 @@ export function updateImages(file: string, patches: ImagePatch[]): Image[] {
       tags: patch.tags ?? image.tags,
       source: patch.source ?? image.source,
       scale: patch.scale ?? image.scale,
+      displayWidth: patch.displayWidth !== undefined ? patch.displayWidth : image.displayWidth,
       updatedAt: Date.now(),
     }
     updateImageRow(file, next)

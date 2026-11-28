@@ -35,16 +35,19 @@
     if (!fileId && doc.files.length) navigate(`/f/${encodeURIComponent(doc.files[0]!.id)}`)
   })
 
-  // Place the camera once per loaded file: ?focus=id, the saved camera, or fit everything.
+  // Place the camera once per loaded file: ?image= or ?section= (or the older ?focus=), the saved camera, or fit everything.
   let placedFor = ""
   $effect(() => {
     void doc.loaded
     if (doc.status !== "ready" || !doc.file || placedFor === doc.file.id || !view.width || !view.height) return
     placedFor = doc.file.id
     const params = new URLSearchParams(location.search)
-    const target = params.get("focus")
+    const image = params.get("image")
+    const section = params.get("section")
+    const legacy = params.get("focus")
     requestAnimationFrame(() => {
-      if (target && focus(target)) {
+      const placed = image ? focus(image, "image") : section ? focus(section, "section") : legacy ? focus(legacy) : false
+      if (placed) {
         history.replaceState(null, "", location.pathname)
         return
       }

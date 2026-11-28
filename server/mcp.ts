@@ -24,7 +24,7 @@ Putting images up: list_files (reuse a file that fits the work) or create_file, 
 - Descriptions are optional. Only add one when something important does not fit in the title.
 - A section holds a whole group (say, all light-mode screens), never just one image: ten light and dark screenshots are two sections of five. One section per group the person will compare. Light and dark (or before and after) go in two sections side by side: place: { to: "<light section>", side: "right" }. A later round goes below the earlier one: side: "below". Leave unrelated groups far apart.
 - columns: 2–3 for full-window screenshots, 4–8 for icons and other small images.
-- One canvas unit is one CSS pixel, so a 2x screenshot shows at half its pixel width. The density is read from PNGs that record it (macOS screenshots do); otherwise pass scale. Screenshots from one display must all have the same scale, or some look twice as big: add_images warns about this, and update_images fixes it.
+- One canvas unit is one CSS pixel, so a 2x screenshot shows at half its pixel width. The density is read from PNGs that record it (macOS screenshots do); otherwise pass scale. Screenshots from one display must all have the same scale, or some look twice as big: add_images warns about this, and update_images fixes it. To show a very large image (poster, photo, map) smaller, set displayWidth; scale is only pixel density.
 - To change a section, call upsert_section with its id and only the fields to change (a new place or x/y moves it). move_images reorders images or moves them between sections.
 - The person comments by clicking (point) or dragging (area) on the canvas. list_comments shows what isn't addressed yet (and marks open ones read), view_comments shows what each points at, and mark_comments "addressed" records what you've acted on. Comments you can't act on from here stay "read"; say why in your reply.
 - Use view to look at the canvas yourself before telling the person it is ready.
@@ -48,20 +48,19 @@ const NEXT_VIEW = "Next: call view to check the layout before sharing the link."
 const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: { summary: t, ...data } })
 
 const warningsOut = z.array(z.string()).describe("Things to check, e.g. scale mismatches")
-const imageOut = z.object({ id: z.string(), title: z.string(), section: z.string().nullable(), width: z.number(), height: z.number(), scale: z.number(), url: z.string() })
+const imageOut = z.object({ id: z.string(), title: z.string(), section: z.string().nullable(), width: z.number(), height: z.number(), scale: z.number(), displayWidth: z.number().nullable(), url: z.string() })
 const rectOut = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })
-const imageData = (file: string, i: Image) => ({ id: i.id, title: i.title, section: i.section, width: i.width, height: i.height, scale: i.scale, url: imageUrl(file, i.id) })
+const imageData = (file: string, i: Image) => ({ id: i.id, title: i.title, section: i.section, width: i.width, height: i.height, scale: i.scale, displayWidth: i.displayWidth, url: imageUrl(file, i.id) })
 const rectData = (r: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 const png = (buf: Buffer): Content => ({ type: "image", data: buf.toString("base64"), mimeType: "image/png" })
 
 export type LinkTarget = { image: string } | { section: string }
 
 /**
- * Until the web app reads ?image= and ?section=, links also carry the old ?focus=, which zooms to an
- * image before a section; it's left off a section link when an image has the same id. Set to false
- * once App.svelte reads the new parameters.
+ * Links used to carry ?focus=, which zooms to an image before a section. The web app reads ?image= and
+ * ?section= now and still understands old ?focus= links, so new links leave it off.
  */
-const LEGACY_FOCUS = true
+const LEGACY_FOCUS = false
 
 /** A link to a file, zoomed to one image or section when given. */
 export function fileUrl(file: string, target?: LinkTarget, opts: { imageExists?: (id: string) => boolean } = {}) {
@@ -85,7 +84,7 @@ function ago(ts: number) {
 }
 
 function describeImage(image: Image, extra = "") {
-  const size = `${image.width}×${image.height}${image.scale !== 1 ? ` @${image.scale}x` : ""}`
+  const size = `${image.width}×${image.height}${image.scale !== 1 ? ` @${image.scale}x` : ""}${image.displayWidth ? `, shown ${Math.round(image.displayWidth)} wide` : ""}`
   const parts = [`${image.id} — "${image.title}" (${size})`]
   if (image.tags.length) parts.push(`tags: ${image.tags.join(", ")}`)
   if (extra) parts.push(extra)
@@ -143,7 +142,7 @@ function commentWhere(c: Comment, images: Map<string, Image>, file?: string) {
  * of their neighbours. Point it out so the agent can pass scale.
  */
 function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
-  const unsure = added.filter((i) => i.scale === 1 && !explicit.has(i.id))
+  const unsure = added.filter((i) => i.scale === 1 && !i.displayWidth && !explicit.has(i.id))
   if (!unsure.length) return ""
   const others = store.listImages(file).filter((i) => i.scale !== 1 && (!added[0]?.section || i.section === added[0].section))
   const mismatched = unsure.filter((i) => others.some((o) => o.width === i.width && o.height === i.height))
@@ -152,7 +151,7 @@ function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
   }
   const huge = unsure.filter((i) => i.width >= 6000 || i.height >= 6000)
   if (huge.length) {
-    return `${huge.map((i) => `${i.id} (${i.width}×${i.height})`).join(", ")}: shown at real size, one pixel per canvas unit, so ${huge.length === 1 ? "it dwarfs" : "they dwarf"} normal screenshots. To show ${huge.length === 1 ? "it" : "them"} smaller, set a higher scale with update_images (scale 4 shows a quarter as wide) or give ${huge.length === 1 ? "it" : "them"} a section of ${huge.length === 1 ? "its" : "their"} own.`
+    return `${huge.map((i) => `${i.id} (${i.width}×${i.height})`).join(", ")}: shown at real size, one pixel per canvas unit, so ${huge.length === 1 ? "it dwarfs" : "they dwarf"} normal screenshots. To show ${huge.length === 1 ? "it" : "them"} smaller, set displayWidth with update_images (e.g. displayWidth: 2400) or give ${huge.length === 1 ? "it" : "them"} a section of ${huge.length === 1 ? "its" : "their"} own.`
   }
   const big = unsure.filter((i) => i.width >= 1800)
   if (big.length) {
@@ -177,7 +176,7 @@ function widthNotes(file: string, section: string, ids: string[]) {
     const w = imageSize(image).w
     if (w > median * 3) {
       notes.push(
-        `${id} is ${Math.round(w / median)}× wider than the rest of section ${section} (${Math.round(w)} vs about ${Math.round(median)} units), so its column is that wide and its neighbours sit in empty space. Give it a section of its own, or a higher scale to show it smaller.`,
+        `${id} is ${Math.round(w / median)}× wider than the rest of section ${section} (${Math.round(w)} vs about ${Math.round(median)} units), so its column is that wide and its neighbours sit in empty space. Give it a section of its own, or set displayWidth to show it smaller.`,
       )
     }
   }
@@ -465,6 +464,7 @@ function createServer() {
             tags: z.array(z.string()).optional(),
             source: z.string().optional().describe("Where it came from: route, prompt, command, session…"),
             scale: z.number().positive().optional().describe("Pixel density (2 for a retina screenshot). Read from the PNG when it records one, otherwise 1"),
+            displayWidth: z.number().positive().optional().describe("Show it this many canvas units wide instead of its real size, e.g. to shrink a poster or photo. Keeps the aspect ratio"),
             x: z.number().optional(),
             y: z.number().optional(),
           }),
@@ -489,7 +489,7 @@ function createServer() {
       }
       if (!inputs.length) throw new store.UserError(`Nothing added.\n${skipped.join("\n")}`)
       const added = store.addImages(file, inputs, { section, index, after, before })
-      const explicit = new Set(added.filter((_, i) => given[i]?.scale !== undefined).map((i) => i.id))
+      const explicit = new Set(added.filter((_, i) => given[i]?.scale !== undefined || given[i]?.displayWidth !== undefined).map((i) => i.id))
       const r = section ? store.docLayout(file).sections.get(section) : undefined
       const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
       const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
@@ -518,7 +518,7 @@ function createServer() {
 
   tool(
     "update_images",
-    "Change titles, descriptions, tags, source, scale or ids of images. Comments follow a renamed id.",
+    "Change titles, descriptions, tags, source, scale, display width or ids of images. Comments follow a renamed id.",
     {
       file: fileArg,
       images: z
@@ -531,6 +531,7 @@ function createServer() {
             tags: z.array(z.string()).optional(),
             source: z.string().optional(),
             scale: z.number().positive().optional(),
+            displayWidth: z.number().positive().nullable().optional().describe("Canvas units wide; null goes back to the size from scale"),
           }),
         )
         .min(1),

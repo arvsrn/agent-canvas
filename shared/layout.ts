@@ -18,8 +18,12 @@ export type Layout = {
   bounds: Rect | null
 }
 
-/** Size in canvas units, which are CSS pixels: a 2x screenshot is half its pixel size. */
-export function imageSize(image: Pick<Image, "width" | "height" | "scale">) {
+/**
+ * Size in canvas units, which are CSS pixels: a 2x screenshot is half its pixel size. A display width
+ * overrides that, keeping the aspect ratio.
+ */
+export function imageSize(image: Pick<Image, "width" | "height" | "scale"> & { displayWidth?: number | null }) {
+  if (image.displayWidth) return { w: image.displayWidth, h: (image.height * image.displayWidth) / image.width }
   const scale = image.scale || 1
   return { w: image.width / scale, h: image.height / scale }
 }

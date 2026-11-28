@@ -77,11 +77,39 @@ describe("structured results", () => {
   })
 })
 
+describe("display width", () => {
+  test("shrinks a huge image without touching its scale, and the warning suggests it", async () => {
+    await call("create_file", { id: "mcp-width", name: "Display width" })
+    await call("upsert_section", { file: "mcp-width", id: "posters", title: "Posters", columns: 2 })
+    const poster = await png("poster.png", 12000, 9000)
+    const added = await call("add_images", { file: "mcp-width", section: "posters", images: [{ id: "big", path: poster, title: "Poster" }] })
+    expect(added.data!.warnings.join(" ")).toContain("displayWidth")
+
+    const updated = await call("update_images", { file: "mcp-width", images: [{ id: "big", displayWidth: 2400 }] })
+    expect(updated.isError).toBe(false)
+    const overview = await call("overview", { file: "mcp-width" })
+    expect(overview.text).toContain("12000×9000, shown 2400 wide")
+    const section = overview.data!.sections.find((s: any) => s.id === "posters")
+    expect(Math.round(section.bounds.w)).toBeLessThan(2600)
+
+    await call("update_images", { file: "mcp-width", images: [{ id: "big", displayWidth: null }] })
+    expect((await call("overview", { file: "mcp-width" })).text).not.toContain("shown 2400 wide")
+  })
+
+  test("an image given a display width up front gets no size warning", async () => {
+    await call("create_file", { id: "mcp-width-2", name: "Display width 2" })
+    await call("upsert_section", { file: "mcp-width-2", id: "s", title: "S", columns: 2 })
+    const poster = await png("poster2.png", 12000, 9000)
+    const added = await call("add_images", { file: "mcp-width-2", section: "s", images: [{ id: "p", path: poster, title: "P", displayWidth: 1200 }] })
+    expect(added.data!.warnings).toEqual([])
+    expect(added.data!.added[0].displayWidth).toBe(1200)
+  })
+})
+
 describe("links", () => {
   test("say whether they point at an image or a section", () => {
-    expect(fileUrl("f", { image: "a" })).toEndWith("/f/f?image=a&focus=a")
-    expect(fileUrl("f", { section: "s" })).toEndWith("/f/f?section=s&focus=s")
-    // The old ?focus= would land on the image, so a section sharing an image's id leaves it off.
+    expect(fileUrl("f", { image: "a" })).toEndWith("/f/f?image=a")
+    expect(fileUrl("f", { section: "s" })).toEndWith("/f/f?section=s")
     expect(fileUrl("f", { section: "s" }, { imageExists: () => true })).toEndWith("/f/f?section=s")
     expect(fileUrl("f")).toEndWith("/f/f")
   })

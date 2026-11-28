@@ -62,7 +62,7 @@ Setup: a few earlier canvases with a dark Providers-tab settings screenshot (the
 
 > Find that screenshot of the settings dialog from earlier, the dark one on the providers tab, and give me a link to it.
 
-Check: `search_images`, a link with `?focus=<image>`, and it mentions the other copies.
+Check: `search_images`, a link with `?image=<id>`, and it mentions the other copies.
 
 ## messy
 

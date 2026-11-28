@@ -30,6 +30,7 @@ const image = (id: string, overrides: Partial<Image> = {}): Image => ({
   width: 200,
   height: 100,
   scale: 1,
+  displayWidth: null,
   createdAt: 0,
   updatedAt: 0,
   ...overrides,
@@ -60,6 +61,11 @@ describe("layout", () => {
   test("applies image pixel density scale", () => {
     expect(imageSize({ width: 2880, height: 1800, scale: 2 })).toEqual({ w: 1440, h: 900 })
     expect(imageSize({ width: 100, height: 50, scale: 0 })).toEqual({ w: 100, h: 50 })
+  })
+
+  test("display width overrides scale and keeps the aspect ratio", () => {
+    expect(imageSize({ width: 12000, height: 9000, scale: 1, displayWidth: 2400 })).toEqual({ w: 2400, h: 1800 })
+    expect(imageSize({ width: 2880, height: 1800, scale: 2, displayWidth: null })).toEqual({ w: 1440, h: 900 })
   })
 
   test("resolves relative section placement and breaks cycles safely", () => {

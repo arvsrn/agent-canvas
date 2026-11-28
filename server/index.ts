@@ -54,6 +54,7 @@ async function upload(req: Request, file: string) {
         tags: field("tags")?.split(",").map((t) => t.trim()).filter(Boolean),
         source: field("source"),
         scale: num("scale"),
+        displayWidth: num("displayWidth"),
         x: num("x"),
         y: num("y"),
         asset,

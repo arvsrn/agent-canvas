@@ -25,7 +25,7 @@ upsert_section({ file, id: "dialogs-light", title: "Dialogs, light mode", column
 upsert_section({ file, id: "dialogs-dark", title: "Dialogs, dark mode", columns: 3, place: { to: "dialogs-light", side: "right" } })
 add_images({ file, section: "dialogs-light", images: [{ id: "settings-light", path: "/abs/path.png", title: "Settings dialog, General tab, light mode", scale: 2 }] })
 move_images({ file, ids: ["error-toast"], section: "toasts", index: 0 })
-update_images({ file, images: [{ id: "settings-light", title: "…", scale: 2 }] })
+update_images({ file, images: [{ id: "settings-light", title: "…", scale: 2 }] }) // or displayWidth: 2400 to shrink a poster
 view({ file, section: "dialogs-light" })
 list_comments({ file }) · view_comments({ file, ids }) · mark_comments({ file, ids, status: "addressed" })
 search_images({ query: "settings providers dark" })
@@ -65,7 +65,7 @@ Section titles follow the same rules and name the group as well as what sets it 
 - `columns`: how many images side by side. 2–3 for full-window screenshots (light and dark sections sit side by side, so keep each narrow), 4–8 for small things (toasts, icons).
 - Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
 - Density is only read from PNGs; JPEG DPI is ignored.
-- Very large images (posters, photos, maps) show at full size and dwarf everything else. Pass a higher `scale` to show them smaller (12000 px wide at `scale: 5` shows 2400 units wide); zooming in still shows full resolution.
+- Very large images (posters, photos, maps) show at full size and dwarf everything else. Pass `displayWidth` to show them smaller (`displayWidth: 2400` shows a 12000 px poster 2400 units wide, keeping its aspect ratio); zooming in still shows full resolution. Don't use `scale` for this: `scale` only means pixel density.
 - Screenshots from the same display must all get the same `scale`, even when only some of the files record it; otherwise one of a light/dark pair shows twice as big as the other. `add_images` warns when this happens; fix it with `update_images`.
 - Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
 - Put unrelated groups far apart so they read as separate areas: `place` with a big gap (`place: { to: "settings", side: "below", gap: 1500 }`) follows the real size of the other section, so you don't have to guess coordinates.
@@ -78,7 +78,7 @@ Section titles follow the same rules and name the group as well as what sets it 
 - `view`: renders a section, some images, a rect, or the whole file as the person sees it, with numbered comment markers. Check your layout with it before telling the person it's ready.
 - `get_image`: one image at full detail, or a zoomed-in `region` (0–1 fractions).
 
-Tools return a link to the canvas (`?focus=<id>` zooms to that section or image). Give the person the link.
+Tools return a link to the canvas (`?image=<id>` or `?section=<id>` zooms to it). Give the person the link.
 
 ## Comments
 

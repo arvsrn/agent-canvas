@@ -37,6 +37,8 @@ export type Image = {
   height: number
   /** Pixel density: one canvas unit is one CSS pixel, so the image is width/scale units wide. */
   scale: number
+  /** Shown this many canvas units wide instead, e.g. to shrink a poster. Height keeps the aspect ratio. */
+  displayWidth: number | null
   createdAt: number
   updatedAt: number
 }

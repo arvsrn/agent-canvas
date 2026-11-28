@@ -32,6 +32,7 @@ describe("Scene spatial index", () => {
         width: 40 + Math.floor(rand() * 400),
         height: 40 + Math.floor(rand() * 400),
         scale: 1,
+        displayWidth: null,
         createdAt: i,
         updatedAt: i,
       })
