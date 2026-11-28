@@ -360,9 +360,14 @@ export class Renderer {
   #pageCursor = new Int32Array(16)
   #dedicatedDraws: Dedicated[] = []
   #wantAsset = new Int32Array(1024)
+  #wantScene = new Int32Array(1024)
   #wantLevel = new Int32Array(1024)
   #wantTier = new Int32Array(1024)
   #wantDist = new Float32Array(1024)
+  #dedicatedControllers = new Map<number, AbortController>()
+  #wantedDedicated = new Set<number>()
+  #prefetchBuf = new Int32Array(0)
+  #lastPrefetchKey = ""
   #rectBuffer: GPUBuffer | null = null
   #flatBuffer: GPUBuffer | null = null
   #atlasBuffer: GPUBuffer | null = null
@@ -563,9 +568,11 @@ export class Renderer {
     this.#flats = grow(this.#flats, visibleCount * 4, (n) => new Float32Array(n))
     const want = Math.min(visibleCount, 1 << 16)
     this.#wantAsset = grow(this.#wantAsset, want, (n) => new Int32Array(n))
+    this.#wantScene = grow(this.#wantScene, want, (n) => new Int32Array(n))
     this.#wantLevel = grow(this.#wantLevel, want, (n) => new Int32Array(n))
     this.#wantTier = grow(this.#wantTier, want, (n) => new Int32Array(n))
     this.#wantDist = grow(this.#wantDist, want, (n) => new Float32Array(n))
+    this.#wantedDedicated.clear()
     const choice = this.#choice
     const flats = this.#flats
     const atlases = this.#atlases
@@ -611,11 +618,13 @@ export class Renderer {
         tier = Math.min(tierFor(scene.widths[i]!, sw), maxDim)
         const d = this.#dedicated[asset]
         has = !!d && d.tier >= tier
+        if (!has) this.#wantedDedicated.add(asset)
       } else has = slots[level]![asset]! >= 0
       if (!has && size >= 2 && !((loading[asset]! | failed[asset]!) & (1 << level)) && wantCount < want) {
         const atlas = atlases[level]
         if (!atlas || atlas.fullUntil <= frameNo) {
           this.#wantAsset[wantCount] = asset
+          this.#wantScene[wantCount] = i
           this.#wantLevel[wantCount] = level
           this.#wantTier[wantCount] = tier
           const dx = (r[o]! + r[o + 2]! / 2) * camera.scale + camera.x - cx
@@ -768,7 +777,17 @@ export class Renderer {
     pass.end()
     device.queue.submit([encoder.finish()])
 
-    if (wantCount) this.#schedule(wantCount)
+    // Cancel in-flight full-res loads for images that have left the viewport or zoomed out.
+    if (this.#dedicatedControllers.size) {
+      for (const [asset, ac] of this.#dedicatedControllers) {
+        if (!this.#wantedDedicated.has(asset)) {
+          ac.abort()
+          this.#dedicatedControllers.delete(asset)
+        }
+      }
+    }
+    if (wantCount) this.#schedule(scene, wantCount)
+    else if (this.#batches === 0) this.#prefetch(scene, vx0, vy0, vx1, vy1, scale)
     if (this.#dedicatedBytes > DEDICATED_BUDGET) this.#evictDedicated()
 
     const s = this.stats
@@ -806,19 +825,17 @@ export class Renderer {
     return buffer
   }
 
-  /** Starts loads for the wanted images nearest the middle of the screen, as many as there's room for. */
-  #schedule(wantCount: number) {
+  /** Starts loads for the wanted images nearest the middle of the screen, using fixed scene chunks so URLs hit the HTTP cache. */
+  #schedule(scene: Scene, wantCount: number) {
     const now = performance.now()
     if (now < this.#retryAt) return
-    const roomBatches = MAX_BATCHES - this.#batches
-    const roomDedicated = MAX_DEDICATED_LOADS - this.#dedicatedLoads
-    if (roomBatches <= 0 && roomDedicated <= 0) return
-    const take = Math.min(wantCount, Math.max(0, roomBatches) * BATCH[0]! + Math.max(0, roomDedicated))
+    let batchesLeft = MAX_BATCHES - this.#batches
+    let dedicatedLeft = MAX_DEDICATED_LOADS - this.#dedicatedLoads
+    if (batchesLeft <= 0 && dedicatedLeft <= 0) return
+    const take = Math.min(wantCount, Math.max(0, batchesLeft) * BATCH[0]! + Math.max(0, dedicatedLeft))
     const order = nearest(this.#wantDist, wantCount, take)
-    const batches: number[][] = LEVELS.map(() => [])
-    let batchesLeft = roomBatches
-    let dedicatedLeft = roomDedicated
     const loading = this.#loading
+    const seenChunks = new Set<number>()
     for (const k of order) {
       const asset = this.#wantAsset[k]!
       const level = this.#wantLevel[k]!
@@ -831,19 +848,85 @@ export class Renderer {
         void this.#loadDedicated(asset, this.#wantTier[k]!)
         continue
       }
-      const batch = batches[level]!
-      if (!batch.length && batchesLeft <= 0) continue
-      loading[asset]! |= bit
-      batch.push(asset)
-      if (batch.length === 1) batchesLeft--
-      if (batch.length >= BATCH[level]!) {
-        void this.#loadBatch(level, batch.splice(0))
-      }
+      if (batchesLeft <= 0) continue
+      const chunk = Math.floor(this.#wantScene[k]! / BATCH[level]!)
+      const key = (chunk << 3) | level
+      if (seenChunks.has(key)) continue
+      seenChunks.add(key)
+      if (this.#loadChunk(scene, level, chunk)) batchesLeft--
     }
-    batches.forEach((batch, level) => batch.length && void this.#loadBatch(level, batch))
   }
 
-  async #loadBatch(level: number, assets: number[]) {
+  /**
+   * When everything on screen is loaded, quietly warm up to two atlas chunks in a half-viewport halo
+   * around the screen so panning reveals images instead of placeholders.
+   */
+  #prefetch(scene: Scene, vx0: number, vy0: number, vx1: number, vy1: number, scale: number) {
+    const now = performance.now()
+    if (now < this.#retryAt || !scene.count) return
+    const vw = vx1 - vx0
+    const vh = vy1 - vy0
+    if (vw <= 0 || vh <= 0) return
+    const key = `${Math.floor(vx0 / (vw * 0.5))}|${Math.floor(vy0 / (vh * 0.5))}|${Math.round(Math.log2(scale) * 4)}|${scene.count}`
+    if (key === this.#lastPrefetchKey) return
+    this.#lastPrefetchKey = key
+    if (this.#prefetchBuf.length < scene.count) this.#prefetchBuf = new Int32Array(scene.count)
+    const count = scene.query(vx0 - vw * 0.5, vy0 - vh * 0.5, vx1 + vw * 0.5, vy1 + vh * 0.5, this.#prefetchBuf)
+    const r = scene.rects
+    const slots = this.#slots
+    const loading = this.#loading
+    const failed = this.#failed
+    const seenChunks = new Set<number>()
+    let started = 0
+    for (let k = 0; k < count && started < 2; k++) {
+      const i = this.#prefetchBuf[k]!
+      const o = i * 4
+      const size = Math.max(r[o + 2]! * scale, r[o + 3]! * scale)
+      if (size < 2) continue
+      let level = -1
+      for (let l = 0; l < LEVELS.length; l++) {
+        if (size <= LEVELS[l]!.max) {
+          level = l
+          break
+        }
+      }
+      if (level < 0 || this.#atlases[level]!.fullUntil > this.#frame) continue
+      const asset = scene.assets[i]!
+      if (slots[level]![asset]! >= 0 || ((loading[asset]! | failed[asset]!) & (1 << level))) continue
+      const chunk = Math.floor(i / BATCH[level]!)
+      const ckey = (chunk << 3) | level
+      if (seenChunks.has(ckey)) continue
+      seenChunks.add(ckey)
+      if (this.#loadChunk(scene, level, chunk)) started++
+    }
+  }
+
+  /** Requests one fixed slice of the scene at an atlas level so its URL is identical across reloads. */
+  #loadChunk(scene: Scene, level: number, chunk: number): boolean {
+    const size = BATCH[level]!
+    const start = chunk * size
+    const end = Math.min(scene.count, start + size)
+    const assets: number[] = []
+    const marked: number[] = []
+    const seen = new Set<number>()
+    const bit = 1 << level
+    const slots = this.#slots[level]!
+    const loading = this.#loading
+    const failed = this.#failed
+    for (let i = start; i < end; i++) {
+      const a = scene.assets[i]!
+      if (seen.has(a)) continue
+      seen.add(a)
+      assets.push(a)
+      if (slots[a]! < 0 && !((loading[a]! | failed[a]!) & bit)) marked.push(a)
+    }
+    if (!marked.length) return false
+    for (const a of marked) loading[a]! |= bit
+    void this.#loadBatch(level, assets, marked)
+    return true
+  }
+
+  async #loadBatch(level: number, assets: number[], marked: number[]) {
     this.#batches++
     const epoch = this.#epoch
     const atlas = this.#atlases[level]!
@@ -855,11 +938,11 @@ export class Renderer {
       const head = new Uint32Array(buf, 0, 1 + assets.length)
       let offset = head.byteLength
       const bitmaps = await Promise.all(
-        assets.map((_, i) => {
+        assets.map((asset, i) => {
           const length = head[i + 1]!
           const start = offset
           offset += length
-          if (!length) return null
+          if (!length || this.#slots[level]![asset]! >= 0) return null
           return createImageBitmap(new Blob([new Uint8Array(buf, start, length)]), {
             premultiplyAlpha: "premultiply",
             colorSpaceConversion: "none",
@@ -873,8 +956,12 @@ export class Renderer {
       const placed: number[] = []
       bitmaps.forEach((bitmap, i) => {
         const asset = assets[i]!
-        if (!bitmap || bitmap.width !== atlas.slot || bitmap.height !== atlas.slot) {
-          bitmap?.close()
+        if (!bitmap) {
+          if (this.#slots[level]![asset]! < 0) this.#markFailed(asset, bit)
+          return
+        }
+        if (bitmap.width !== atlas.slot || bitmap.height !== atlas.slot) {
+          bitmap.close()
           this.#markFailed(asset, bit)
           return
         }
@@ -901,7 +988,7 @@ export class Renderer {
       console.warn("Could not load thumbnails", error)
       this.#retryAt = performance.now() + 1000
     } finally {
-      if (epoch === this.#epoch) for (const a of assets) this.#loading[a]! &= ~bit
+      if (epoch === this.#epoch) for (const a of marked) this.#loading[a]! &= ~bit
       this.#batches--
       this.onChange()
     }
@@ -943,10 +1030,13 @@ export class Renderer {
     this.#dedicatedLoads++
     const epoch = this.#epoch
     const bit = 1 << DEDICATED
+    const ac = new AbortController()
+    this.#dedicatedControllers.set(asset, ac)
     try {
-      const res = await fetch(`/assets/${assetHashes[asset]}?w=${tier}`)
+      const res = await fetch(`/assets/${assetHashes[asset]}?w=${tier}`, { signal: ac.signal })
       if (!res.ok) throw new Error(`${res.status}`)
       const blob = await res.blob()
+      if (ac.signal.aborted || this.lost || epoch !== this.#epoch) return
       let bitmap = await createImageBitmap(blob, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" })
       const max = this.#device.limits.maxTextureDimension2D
       if (bitmap.width > max || bitmap.height > max) {
@@ -959,7 +1049,7 @@ export class Renderer {
         bitmap.close()
         bitmap = resized
       }
-      if (this.lost || epoch !== this.#epoch) {
+      if (ac.signal.aborted || this.lost || epoch !== this.#epoch) {
         bitmap.close()
         return
       }
@@ -978,9 +1068,12 @@ export class Renderer {
       this.#dedicated[asset] = entry
       this.#dedicatedBytes += entry.bytes
     } catch (error) {
-      console.warn("Could not load image", assetHashes[asset], error)
-      if (epoch === this.#epoch) this.#markFailed(asset, bit)
+      if (!ac.signal.aborted) {
+        console.warn("Could not load image", assetHashes[asset], error)
+        if (epoch === this.#epoch) this.#markFailed(asset, bit)
+      }
     } finally {
+      if (this.#dedicatedControllers.get(asset) === ac) this.#dedicatedControllers.delete(asset)
       if (epoch === this.#epoch) this.#loading[asset]! &= ~bit
       this.#dedicatedLoads--
       this.onChange()
@@ -1058,6 +1151,9 @@ export class Renderer {
   /** Release all cached textures and atlas pages (e.g. when switching files). */
   reset() {
     this.#epoch++
+    for (const ac of this.#dedicatedControllers.values()) ac.abort()
+    this.#dedicatedControllers.clear()
+    this.#lastPrefetchKey = ""
     for (const d of this.#dedicated) d?.texture.destroy()
     this.#dedicated.length = 0
     this.#dedicatedBytes = 0

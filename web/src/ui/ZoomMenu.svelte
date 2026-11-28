@@ -5,7 +5,7 @@
   import Pill from "./Pill.svelte"
 
   let open = $state(false)
-  const percent = $derived(Math.round(view.camera.scale * 100))
+  const percent = $derived(view.camera.scale < 0.01 ? (view.camera.scale * 100).toFixed(1) : Math.round(view.camera.scale * 100))
   const mod = navigator.platform.includes("Mac") ? "⌘" : "Ctrl+"
 
   const run = (fn: () => void) => () => {

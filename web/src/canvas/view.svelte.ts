@@ -5,6 +5,7 @@ import {
   type EaseKind,
   fit,
   MAX_ZOOM,
+  MIN_ZOOM,
   scaleAbout,
   scaleAt,
   stepCamera,
@@ -46,23 +47,34 @@ export function easeTo(target: Camera, kind: EaseKind = "coupled") {
 
 const center = () => ({ x: view.width / 2, y: view.height / 2 })
 
+/** Lowest zoom allowed: 2%, or further out when needed so fitAll() can frame large canvases. */
+export function minZoom(): number {
+  const bounds = doc.layout.bounds
+  if (!bounds || !view.width || !view.height) return MIN_ZOOM
+  const fitScale = Math.min(
+    Math.max(view.width - VIEWPORT_PADDING * 2, 1) / Math.max(bounds.w, 1),
+    Math.max(view.height - VIEWPORT_PADDING * 2, 1) / Math.max(bounds.h, 1),
+  )
+  return Math.max(0.0005, Math.min(MIN_ZOOM, fitScale * 0.5))
+}
+
 export function zoomAround(factor: number, sx = view.width / 2, sy = view.height / 2) {
-  setCamera(scaleAt(view.camera, sx, sy, factor))
+  setCamera(scaleAt(view.camera, sx, sy, factor, minZoom()))
 }
 
 /** Zoom to an exact scale about the viewport centre. At 100% the pan lands on the device-pixel grid. */
 export function zoomTo(scale: number) {
-  setCamera(scaleAbout(view.camera, scale, center(), dpr()))
+  setCamera(scaleAbout(view.camera, scale, center(), dpr(), minZoom()))
 }
 
 /** Step through Runic's zoom levels: 2, 3, 6, 13, 25, 50, 100, 200, 400… percent. */
 export function zoomStep(dir: 1 | -1) {
-  zoomTo(stepZoomScale(view.camera.scale, dir))
+  zoomTo(stepZoomScale(view.camera.scale, dir, minZoom()))
 }
 
 export function fitRect(rect: Rect, maxScale = MAX_ZOOM, smooth = false) {
   if (!view.width || !view.height) return
-  const target = fit(rect, view.width, view.height, VIEWPORT_PADDING, maxScale)
+  const target = fit(rect, view.width, view.height, VIEWPORT_PADDING, maxScale, minZoom())
   if (smooth) easeTo(target, "coupled")
   else setCamera(target)
 }

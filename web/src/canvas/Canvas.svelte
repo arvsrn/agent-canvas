@@ -13,7 +13,7 @@
   import { perf, recordFrame } from "./perf.svelte"
   import { Renderer, type Palette } from "./renderer"
   import { Scene } from "./scene"
-  import { fitAll, screenToWorld, setCamera, view, zoomAround, zoomStep, zoomTo } from "./view.svelte"
+  import { fitAll, minZoom, screenToWorld, setCamera, view, zoomAround, zoomStep, zoomTo } from "./view.svelte"
 
   let host: HTMLDivElement
   let gpuCanvas: HTMLCanvasElement
@@ -319,7 +319,7 @@
     e.preventDefault()
     const p = local(e)
     if (e.ctrlKey || e.metaKey || prefs.scrollToZoom) {
-      setCamera(scaleAt(view.camera, p.x, p.y, zoomFactor(e.deltaY, e.ctrlKey, prefs.invertZoom)))
+      setCamera(scaleAt(view.camera, p.x, p.y, zoomFactor(e.deltaY, e.ctrlKey, prefs.invertZoom), minZoom()))
       return
     }
     setCamera(wheelPan(view.camera, e.deltaX, e.deltaY, e.deltaMode))

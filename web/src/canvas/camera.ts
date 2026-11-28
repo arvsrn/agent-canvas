@@ -58,10 +58,10 @@ export function wheelPan(camera: Camera, deltaX: number, deltaY: number, deltaMo
 }
 
 /** Multiply the scale, keeping the world point under the cursor fixed. */
-export function scaleAt(camera: Camera, cursorX: number, cursorY: number, factor: number): Camera {
+export function scaleAt(camera: Camera, cursorX: number, cursorY: number, factor: number, minZoom = MIN_ZOOM): Camera {
   const worldX = (cursorX - camera.x) / (camera.scale === 0 ? 1 : camera.scale)
   const worldY = (cursorY - camera.y) / (camera.scale === 0 ? 1 : camera.scale)
-  let scale = clamp(camera.scale * factor, MIN_ZOOM, MAX_ZOOM)
+  let scale = clamp(camera.scale * factor, minZoom, MAX_ZOOM)
   if (Math.abs(scale - 1) < FLOATING_POINT_EPSILON) scale = 1
   return { scale, x: cursorX - worldX * scale, y: cursorY - worldY * scale }
 }
@@ -70,9 +70,15 @@ export function scaleAt(camera: Camera, cursorX: number, cursorY: number, factor
  * Set the scale and keep `anchor` over the same world point. Snaps to exactly 1
  * within `FLOATING_POINT_EPSILON`, and at 100% snaps the pan onto the device-pixel grid.
  */
-export function scaleAbout(camera: Camera, targetScale: number, anchor: { x: number; y: number }, devicePixelRatio = 1): Camera {
+export function scaleAbout(
+  camera: Camera,
+  targetScale: number,
+  anchor: { x: number; y: number },
+  devicePixelRatio = 1,
+  minZoom = MIN_ZOOM,
+): Camera {
   const oldScale = camera.scale === 0 ? 1 : camera.scale
-  let scale = clamp(targetScale, MIN_ZOOM, MAX_ZOOM)
+  let scale = clamp(targetScale, minZoom, MAX_ZOOM)
   if (Math.abs(scale - 1) < FLOATING_POINT_EPSILON) scale = 1
   const wx = (anchor.x - camera.x) / oldScale
   const wy = (anchor.y - camera.y) / oldScale
@@ -86,11 +92,14 @@ export function scaleAbout(camera: Camera, targetScale: number, anchor: { x: num
 }
 
 /** Next zoom as a scale, stepping through `ZOOM_LEVELS` percent. */
-export function stepZoomScale(scale: number, direction: 1 | -1): number {
+export function stepZoomScale(scale: number, direction: 1 | -1, minZoom = MIN_ZOOM): number {
   const current = Math.round(scale * 100)
-  if (direction === 1) return (ZOOM_LEVELS.find((level) => level > current) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]!) / 100
+  if (direction === 1) {
+    if (scale < MIN_ZOOM * 0.99) return Math.min(MIN_ZOOM, scale * 2)
+    return (ZOOM_LEVELS.find((level) => level > current) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]!) / 100
+  }
   for (let i = ZOOM_LEVELS.length - 1; i >= 0; i--) if (ZOOM_LEVELS[i]! < current) return ZOOM_LEVELS[i]! / 100
-  return ZOOM_LEVELS[0] / 100
+  return Math.max(minZoom, scale / 2)
 }
 
 /** Frame `rect` with `padding` on every side. `maxScale` caps the zoom (Runic's fit has none). */
@@ -100,12 +109,13 @@ export function fit(
   height: number,
   padding = VIEWPORT_PADDING,
   maxScale = MAX_ZOOM,
+  minZoom = MIN_ZOOM,
 ): Camera {
   const paddedWidth = Math.max(width - padding * 2, 1)
   const paddedHeight = Math.max(height - padding * 2, 1)
   const scale = clamp(
     Math.min(paddedWidth / Math.max(rect.w, 1), paddedHeight / Math.max(rect.h, 1), maxScale),
-    MIN_ZOOM,
+    minZoom,
     MAX_ZOOM,
   )
   return {
