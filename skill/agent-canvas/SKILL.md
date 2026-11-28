@@ -61,7 +61,7 @@ Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon opti
 
 ## Layout
 
-- One section per group the person will want to compare: one screen's states, one round of options, one theme.
+- One section per group the person will want to compare: one screen's states, one round of options, one theme. A section holds the whole group, not one image: ten light/dark screenshots are two sections of five, not ten sections.
 - `columns`: how many images side by side. 2–3 for full-window screenshots (light and dark sections sit side by side, so keep each narrow), 4–8 for small things (toasts, icons).
 - Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
 - Density is only read from PNGs; JPEG DPI is ignored.
