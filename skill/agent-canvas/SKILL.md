@@ -57,7 +57,7 @@ The title is the only text the person sees under each image at a glance, so it m
 
 Descriptions are optional. Add one only when there's something important that doesn't fit in the title (how to reproduce the state, what changed since the last round). One or two short plain sentences.
 
-Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon options with thicker ring".
+Section titles follow the same rules and name the group as well as what sets it apart: "Settings dialogs, light mode", not "Light mode"; "Round 2, icon options with thicker ring", not "Round 2".
 
 ## Layout
 

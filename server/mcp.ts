@@ -20,6 +20,7 @@ Putting images up: list_files (reuse a file that fits the work) or create_file, 
 
 - Ids are yours to choose: short, lowercase, meaningful slugs (e.g. "settings-dark-empty"). Remember them so you can refer to images later without looking them up.
 - Titles say exactly what the image shows, in plain words, with what sets it apart from its neighbours first: "Settings dialog, Providers tab, no API keys, dark mode". Keep them under about 40 characters: zoomed out, the canvas cuts titles to the image's width. No marketing words, no "showcasing", no emoji.
+- Section titles name the group and what sets it apart: "Settings dialogs, light mode", not "Light mode".
 - Descriptions are optional. Only add one when something important does not fit in the title.
 - A section holds a whole group (say, all light-mode screens), never just one image: ten light and dark screenshots are two sections of five. One section per group the person will compare. Light and dark (or before and after) go in two sections side by side: place: { to: "<light section>", side: "right" }. A later round goes below the earlier one: side: "below". Leave unrelated groups far apart.
 - columns: 2–3 for full-window screenshots, 4–8 for icons and other small images.
@@ -43,6 +44,7 @@ type Result = { content: Content[]; isError?: boolean; structuredContent?: Recor
 
 const text = (t: string): Result => ({ content: [{ type: "text", text: t }] })
 /** Prose for models reading the result, plus the same facts as JSON for agents scripting the calls. */
+const NEXT_VIEW = "Next: call view to check the layout before sharing the link."
 const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: { summary: t, ...data } })
 
 const warningsOut = z.array(z.string()).describe("Things to check, e.g. scale mismatches")
@@ -478,7 +480,7 @@ function createServer() {
       const warnings = [scaleNotes(file, added, explicit), ...(section ? widthNotes(file, section, added.map((i) => i.id)) : [])].filter(Boolean)
       const url = section ? sectionUrl(file, section) : fileUrl(file, added[0]?.id)
       return both(
-        `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warnings.map((w) => `\n${w}`).join("")}${size}\n${url}`,
+        `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warnings.map((w) => `\n${w}`).join("")}${size}\n${url}\n${NEXT_VIEW}`,
         {
           added: added.map((i) => imageData(file, i)),
           skipped: skipped.map((s) => s.trim()),
@@ -550,7 +552,7 @@ function createServer() {
       ]
       const warnings = section ? widthNotes(file, section, ids) : []
       const url = section ? sectionUrl(file, section) : fileUrl(file, ids[0])
-      return both(`Moved ${ids.length}. New order:\n${lines.join("\n")}${warnings.map((w) => `\n${w}`).join("")}\n${url}`, {
+      return both(`Moved ${ids.length}. New order:\n${lines.join("\n")}${warnings.map((w) => `\n${w}`).join("")}\n${url}\n${NEXT_VIEW}`, {
         sections: changed.map((s) => ({ id: s, images: ordered(s) })),
         warnings,
         url,
@@ -593,7 +595,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       const section = store.upsertSection(file, input)
       const r = store.docLayout(file).sections.get(section.id)!
       return both(
-        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${sectionUrl(file, section.id)}`,
+        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${sectionUrl(file, section.id)}${existed ? `\n${NEXT_VIEW}` : ""}`,
         { id: section.id, created: !existed, bounds: rectData(r), url: sectionUrl(file, section.id) },
       )
     },
