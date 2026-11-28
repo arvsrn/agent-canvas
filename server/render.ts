@@ -86,7 +86,8 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     if (tile) layers.push(tile)
     else under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" fill="#e8e8e8"/>`)
     // Captions use the label space and the row gap above the image, like the app, and hide when too small to read.
-    const size = Math.min(16, (LABEL_SPACE + 40) * scale * 0.7)
+    const gap = sections.find((sec) => sec.id === image.section)?.gap ?? 48
+    const size = Math.min(16, (LABEL_SPACE + Math.min(gap, 40)) * scale * 0.7)
     if (size < 8) continue
     // The id helps when there's room; otherwise the title matters more.
     const full = `${image.title}  [${id}]`
