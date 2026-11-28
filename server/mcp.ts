@@ -15,10 +15,18 @@ export const INSTRUCTIONS = `agent-canvas is a shared canvas for showing images 
 Files hold sections; sections hold images in an automatic grid (you never position images inside a section).
 Images can also sit loose on the canvas at x/y, but prefer sections.
 
+Putting images up: list_files (reuse a file that fits the work) or create_file, then upsert_section for each group, then add_images, then view to check it, then give the person the url.
+
 - Ids are yours to choose: short, lowercase, meaningful slugs (e.g. "settings-dark-empty"). Remember them so you can refer to images later without looking them up.
-- Titles must stand on their own and say exactly what the image shows, in plain words: "Settings dialog, dark mode, no API keys added". No marketing words, no "showcasing", no emoji.
+- Titles say exactly what the image shows, in plain words, with what sets it apart from its neighbours first: "Settings dialog, Providers tab, no API keys, dark mode". Keep them under about 60 characters: zoomed out, the canvas cuts titles to the image's width. No marketing words, no "showcasing", no emoji.
 - Descriptions are optional. Only add one when something important does not fit in the title.
-- One section per question or group. Place related sections next to each other with \`place\` (right/below of another section). Leave unrelated groups far apart.
+- One section per group the person will compare. Light and dark (or before and after) go in two sections side by side: place: { to: "<light section>", side: "right" }. A later round goes below the earlier one: side: "below". Leave unrelated groups far apart.
+- columns: 2–3 for full-window screenshots, 4–8 for icons and other small images.
+- One canvas unit is one CSS pixel, so a 2x screenshot shows at half its pixel width. The density is read from PNGs that record it (macOS screenshots do); otherwise pass scale. Screenshots from one display must all have the same scale, or some look twice as big: add_images warns about this, and update_images fixes it.
+- To change a section, call upsert_section with its id and only the fields to change (a new place or x/y moves it). move_images reorders images or moves them between sections.
+- The person comments by clicking (point) or dragging (area) on the canvas. list_comments shows what isn't addressed yet (and marks open ones read), view_comments shows what each points at, and mark_comments "addressed" records what you've acted on. Comments you can't act on from here stay "read"; say why in your reply.
+- Use view to look at the canvas yourself before telling the person it is ready.
+- Link the person to the canvas with the url returned by tools.place\` (right/below of another section). Leave unrelated groups far apart.
 - One canvas unit is one CSS pixel. Images show at their real size: a 2x screenshot takes half its pixel width. The density is read from PNG files that record it (macOS screenshots do); otherwise pass scale.
 - The person comments by clicking (point) or dragging (area) on the canvas. Call list_comments to read feedback, view_comments to see what each comment points at, and mark_comments with "addressed" once you have acted on one.
 - Use view to look at the canvas yourself before telling the person it is ready.
@@ -78,8 +86,8 @@ function describeComment(c: Comment, images: Map<string, Image>) {
     }
   } else {
     where = area
-      ? `area on the canvas at ${Math.round(a.x)},${Math.round(a.y)} size ${Math.round(a.w!)}×${Math.round(a.h!)}`
-      : `point on the canvas at ${Math.round(a.x)},${Math.round(a.y)}`
+      ? `area on the canvas, not on an image: ${Math.round(a.x)},${Math.round(a.y)} size ${Math.round(a.w!)}×${Math.round(a.h!)} in canvas units`
+      : `point on the canvas, not on an image: ${Math.round(a.x)},${Math.round(a.y)} in canvas units`
   }
   const edited = c.updatedAt - c.createdAt > 1000 ? `, edited ${ago(c.updatedAt)}` : ""
   return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${where}\n  "${c.body}"`
@@ -283,7 +291,7 @@ function createServer() {
 
   tool(
     "add_images",
-    "Add images to a section (in order, at the end unless index/after/before is given) or loose on the canvas at x/y. Each image needs a source (path, url or base64 data) and a title.",
+    "Add images to a section (in order, at the end unless index/after/before is given) or loose on the canvas at x/y. Each image needs a source (path, url or base64 data) and a title. PNG, JPEG, WebP, GIF, AVIF and SVG all work. Create the section with upsert_section first.",
     {
       file: fileArg,
       section: z.string().optional().describe("Section id. Omit to place loose images (then each needs x and y)"),
@@ -378,7 +386,8 @@ function createServer() {
   tool(
     "upsert_section",
     `Create a section, or update one by id. Sections lay out their images in a grid with \`columns\` columns, each as wide as its widest image. Images always show at their real size. The section grows to fit.
-Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.`,
+Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.
+Updating: pass the id and only the fields to change; the rest stay as they are. A new place or x/y moves the section.`,
     {
       file: fileArg,
       id: z.string().optional().describe("Section slug; generated from the title if omitted"),

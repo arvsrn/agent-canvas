@@ -1,6 +1,6 @@
 ---
 name: agent-canvas
-description: Use when showing images to the person on agent-canvas (screenshots for a UI audit, generated images, design options), when storing images to find later, or when the person says they left comments on the canvas.
+description: Load before using the agent-canvas MCP tools. Use when showing images to the person on a canvas (screenshots for a UI audit, generated images, design options), when storing images to find later, or when the person says they left comments on the canvas.
 ---
 
 # agent-canvas
@@ -8,6 +8,14 @@ description: Use when showing images to the person on agent-canvas (screenshots 
 agent-canvas is a shared canvas. You put images on it, the person reviews them and leaves comments by clicking (a point) or dragging (an area) on the images. The canvas is the source of truth: any session can pick up where another left off by reading it. Nothing gets sent to the chat.
 
 The tools are on the `agent-canvas` MCP server.
+
+## The usual flow
+
+1. `list_files`: reuse a file when the work belongs to it, otherwise `create_file`.
+2. `upsert_section` for each group (a section must exist before you add images to it).
+3. `add_images` with all the images for a section in one call. PNG, JPEG, WebP, GIF, AVIF and SVG all work. Read the result: it warns when sizes look wrong.
+4. `view` the file or section and fix what looks off.
+5. Give the person the link.
 
 ## Structure
 
@@ -29,7 +37,8 @@ The title is the only text the person sees under each image at a glance, so it m
 - Say exactly what the image shows, including the state: "Settings dialog, Providers tab, no API keys added, dark mode".
 - Plain words, nouns first, comma-separated details. No sentences, no "Showcasing…", "Beautiful…", "This image shows…", no emoji, no marketing words.
 - Every detail that makes this image different from its neighbours belongs in the title. If two images would get the same title, the titles are missing something.
-- Don't repeat what the section title already says only when it's obvious from the grouping; when in doubt, keep it.
+- Put what sets the image apart from its neighbours first, and keep titles under about 60 characters. The person mostly sees the canvas zoomed out, where titles are cut to the image's width: "Option 3, notebook with orange bookmark" survives the cut, "Inkwell app icon concept featuring a notebook…" doesn't.
+- Number options the person will pick from ("Option 1, …"), so "options 2 and 5" in chat maps to images.
 
 Descriptions are optional. Add one only when there's something important that doesn't fit in the title (how to reproduce the state, what changed since the last round). One or two short plain sentences.
 
@@ -40,8 +49,10 @@ Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon opti
 - One section per group the person will want to compare: one screen's states, one round of options, one theme.
 - `columns`: how many images side by side. 3–4 for full-window screenshots, 4–8 for small things (toasts, icons).
 - Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
+- Screenshots from the same display must all get the same `scale`, even when only some of the files record it; otherwise one of a light/dark pair shows twice as big as the other. `add_images` warns when this happens; fix it with `update_images`.
 - Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
 - Put unrelated groups far apart (absolute x/y, a few thousand units away), so they read as separate areas.
+- To change a section later, call `upsert_section` with its id and only the fields that change. A new `place` or `x`/`y` moves it; title, columns and gap stay unless you pass them. `move_images` reorders images or moves them to another section.
 
 ## Looking at the canvas
 
@@ -59,6 +70,8 @@ The person leaves comments in batches and then tells you to look. The loop:
 2. `view_comments` with the ids to see what each one points at. A comment is anchored to an image with 0–1 coordinates and pixel coordinates on the original image.
 3. Do the work.
 4. `mark_comments` with `status: "addressed"` for each one you've handled. Leave the rest as "read". If the person edits a comment it goes back to "open".
+
+Some comments ask for things you can't do from the canvas, like changing the app's code, or are just reactions ("hm, feels empty"). Do what you can (a mockup or new screenshot next to the original is often a good answer), and leave the rest as "read" with a short note in your reply saying what's needed. Never handle a comment that's already "addressed" again.
 
 There are no replies. Report what you did in the chat, not on the canvas. When a comment asks for a change to an image (e.g. a new screenshot after a fix), add the new image next to the old one or replace it, then mark the comment addressed.
 
