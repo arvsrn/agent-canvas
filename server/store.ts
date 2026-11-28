@@ -159,6 +159,12 @@ function checkId(id: string) {
   }
 }
 
+/** Images and sections share one set of ids per file. */
+function takenMessage(file: string, id: string) {
+  const what = db.query("select 1 from sections where file = ? and id = ?").get(file, id) ? "a section" : "an image"
+  return `Id "${id}" is already used by ${what} in this file (images and sections share ids). Pick another, e.g. "${uniqueId(id, (c) => idTaken(file, c), "image")}".`
+}
+
 function idTaken(file: string, id: string) {
   return !!(
     db.query("select 1 from sections where file = ? and id = ?").get(file, id) ||
@@ -247,7 +253,7 @@ export function upsertSection(file: string, input: SectionInput): Section {
   if (!input.title) throw new UserError("A new section needs a title.")
   const id = input.id ?? uniqueId(input.title, (id) => idTaken(file, id), "section")
   checkId(id)
-  if (idTaken(file, id)) throw new UserError(`"${id}" is already used by an image in this file.`)
+  if (idTaken(file, id)) throw new UserError(takenMessage(file, id))
 
   if (place === undefined && input.x === undefined && input.y === undefined) {
     const last = listSections(file).at(-1)
@@ -418,7 +424,8 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
   for (const input of inputs) {
     const id = input.id ?? uniqueId(input.title, (id) => idTaken(file, id) || ids.has(id), "image")
     checkId(id)
-    if (idTaken(file, id) || ids.has(id)) throw new UserError(`Id "${id}" is already used in this file.`)
+    if (ids.has(id)) throw new UserError(`Id "${id}" is given to two images in this call.`)
+    if (idTaken(file, id)) throw new UserError(takenMessage(file, id))
     if (!target.section && (input.x === undefined || input.y === undefined)) {
       throw new UserError(`"${id}" has no section, so it needs x and y.`)
     }
@@ -492,7 +499,7 @@ export function updateImages(file: string, patches: ImagePatch[]): Image[] {
     const image = requireImage(file, patch.id)
     if (patch.newId && patch.newId !== image.id) {
       checkId(patch.newId)
-      if (idTaken(file, patch.newId)) throw new UserError(`Id "${patch.newId}" is already used in this file.`)
+      if (idTaken(file, patch.newId)) throw new UserError(takenMessage(file, patch.newId))
       db.query("update images set id = ? where file = ? and id = ?").run(patch.newId, file, image.id)
       retargetComments(file, image.id, patch.newId)
       emit(file, { t: "image.remove", id: image.id })
