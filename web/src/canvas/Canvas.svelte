@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte"
-  import { contains, type Rect } from "../../../shared/layout"
+  import type { Rect } from "../../../shared/layout"
   import type { Anchor } from "../../../shared/types"
   import CommentLayer from "../comments/CommentLayer.svelte"
   import Cursors from "../comments/Cursors.svelte"
@@ -9,7 +9,10 @@
   import { ui } from "../lib/ui.svelte"
   import { wheelPan, zoomFactor, scaleAt } from "./camera"
   import { drawLabels, type LabelPalette } from "./labels"
+  import PerfHud from "./PerfHud.svelte"
+  import { perf, recordFrame } from "./perf.svelte"
   import { Renderer, type Palette } from "./renderer"
+  import { Scene } from "./scene"
   import { fitAll, screenToWorld, setCamera, view, zoomAround, zoomStep, zoomTo } from "./view.svelte"
 
   let host: HTMLDivElement
@@ -41,38 +44,59 @@
     if (!raf) raf = requestAnimationFrame(frame)
   }
 
+  let scene: Scene | null = null
+  let sceneVersion = -1
+  let visible = new Int32Array(0)
+  let labelCtx: CanvasRenderingContext2D | null = null
+  let cssCamera = ""
+
+  /** Flat arrays and a spatial index over the document, rebuilt only when it changes. */
+  function currentScene() {
+    if (!scene || sceneVersion !== doc.version) {
+      scene = new Scene(doc.layout, doc.images, doc.sections)
+      sceneVersion = doc.version
+      if (visible.length < scene.count) visible = new Int32Array(scene.count)
+    }
+    return scene
+  }
+
   function frame() {
     raf = 0
-    const lay = doc.layout
+    const start = performance.now()
+    const s = currentScene()
     const camera = view.camera
     const dark = theme.dark
-    if (renderer) {
-      renderer.draw({
+    const width = view.width
+    const height = view.height
+    // One query for both layers, with room for titles that sit above images just off screen.
+    const margin = 40 / camera.scale
+    const x0 = -camera.x / camera.scale
+    const y0 = -camera.y / camera.scale
+    const count = s.query(x0 - margin, y0 - margin, x0 + width / camera.scale + margin, y0 + height / camera.scale + margin, visible)
+    const stats = renderer?.draw({ camera, dpr, width, height, palette: dark ? DARK : LIGHT, scene: s, visible, visibleCount: count })
+    labelCtx ??= labelCanvas.getContext("2d")
+    if (labelCtx) {
+      drawLabels(labelCtx, {
         camera,
         dpr,
-        width: view.width,
-        height: view.height,
-        palette: dark ? DARK : LIGHT,
-        sections: [...lay.sections.values()],
-        images: lay.order.map((id) => {
-          const image = doc.images.get(id)!
-          return { id, rect: lay.images.get(id)!, asset: image.asset, width: image.width, height: image.height }
-        }),
-      })
-    }
-    const ctx = labelCanvas.getContext("2d")
-    if (ctx) {
-      drawLabels(ctx, {
-        camera,
-        dpr,
-        width: view.width,
-        height: view.height,
+        width,
+        height,
         palette: dark ? DARK_LABELS : LIGHT_LABELS,
-        sections: [...doc.sections.values()].map((s) => ({ id: s.id, title: s.title, rect: lay.sections.get(s.id)! })),
-        images: lay.order.map((id) => ({ id, title: doc.images.get(id)!.title, rect: lay.images.get(id)! })),
-        hover: ui.hoverImage,
+        scene: s,
+        visible,
+        visibleCount: count,
+        hover: ui.hoverImage ? (s.indexOf(ui.hoverImage) ?? -1) : -1,
       })
     }
+    // DOM overlays (comments, cursors) place themselves from these, so panning touches no Svelte state.
+    const css = `${camera.x}|${camera.y}|${camera.scale}`
+    if (css !== cssCamera) {
+      cssCamera = css
+      host.style.setProperty("--cx", `${camera.x}px`)
+      host.style.setProperty("--cy", `${camera.y}px`)
+      host.style.setProperty("--s", `${camera.scale}`)
+    }
+    recordFrame(performance.now() - start, s.count, stats)
   }
 
   $effect(() => {
@@ -87,8 +111,21 @@
     request()
   })
 
+  // Keep drawing every frame while the HUD's continuous mode is on, to measure.
+  $effect(() => {
+    if (!perf.continuous) return
+    let id = requestAnimationFrame(function loop() {
+      frame()
+      id = requestAnimationFrame(loop)
+    })
+    return () => cancelAnimationFrame(id)
+  })
+
+  let hostRect = { left: 0, top: 0 }
+
   function resize() {
     const rect = host.getBoundingClientRect()
+    hostRect = { left: rect.left, top: rect.top }
     view.width = rect.width
     view.height = rect.height
     dpr = window.devicePixelRatio || 1
@@ -102,13 +139,11 @@
   // ---------- hit testing ----------
 
   function imageAt(x: number, y: number): { id: string; rect: Rect } | null {
-    const lay = doc.layout
-    for (let i = lay.order.length - 1; i >= 0; i--) {
-      const id = lay.order[i]!
-      const rect = lay.images.get(id)!
-      if (contains(rect, x, y)) return { id, rect }
-    }
-    return null
+    const s = currentScene()
+    const i = s.hit(x, y)
+    if (i < 0) return null
+    const r = s.rects
+    return { id: s.ids[i]!, rect: { x: r[i * 4]!, y: r[i * 4 + 1]!, w: r[i * 4 + 2]!, h: r[i * 4 + 3]! } }
   }
 
   function anchorFor(a: { x: number; y: number }, b: { x: number; y: number } | null): Anchor {
@@ -145,9 +180,9 @@
     } catch {}
   }
 
+  // Cached by resize(): reading layout here would force a synchronous layout on every pointer event.
   function local(e: PointerEvent | WheelEvent | MouseEvent) {
-    const r = host.getBoundingClientRect()
-    return { x: e.clientX - r.left, y: e.clientY - r.top }
+    return { x: e.clientX - hostRect.left, y: e.clientY - hostRect.top }
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -201,7 +236,10 @@
       }
       return
     }
-    if (!e.buttons) ui.hoverImage = imageAt(world.x, world.y)?.id ?? null
+    if (!e.buttons) {
+      const hover = imageAt(world.x, world.y)?.id ?? null
+      if (hover !== ui.hoverImage) ui.hoverImage = hover
+    }
   }
 
   function bandRect(anchor: Anchor) {
@@ -259,8 +297,7 @@
   function onGestureChange(e: Event) {
     e.preventDefault()
     const ge = e as Event & { scale: number; clientX: number; clientY: number }
-    const r = host.getBoundingClientRect()
-    zoomAround(ge.scale / gestureScale, ge.clientX - r.left, ge.clientY - r.top)
+    zoomAround(ge.scale / gestureScale, ge.clientX - hostRect.left, ge.clientY - hostRect.top)
     gestureScale = ge.scale
   }
 
@@ -282,6 +319,8 @@
     if (e.code === "Space") {
       ui.space = true
       e.preventDefault()
+    } else if (e.shiftKey && e.code === "KeyP" && !mod) {
+      perf.show = !perf.show
     } else if (e.shiftKey && e.code === "Digit1") {
       e.preventDefault()
       fitAll()
@@ -362,6 +401,9 @@
   <canvas class="layer" bind:this={labelCanvas}></canvas>
   <CommentLayer />
   <Cursors />
+  {#if perf.show}
+    <PerfHud />
+  {/if}
   {#if error}
     <div class="error">{error} Try a recent Chrome, Edge or Safari.</div>
   {/if}

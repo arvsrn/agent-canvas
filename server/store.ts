@@ -325,9 +325,8 @@ export type Position = { index?: number; after?: string; before?: string }
 
 /** Inserts ids into a section's order at a position and renumbers the section. */
 function placeInSection(file: string, section: string, ids: string[], position: Position) {
-  const current = listImages(file)
-    .filter((i) => i.section === section && !ids.includes(i.id))
-    .map((i) => i.id)
+  const moving = new Set(ids)
+  const current = sectionImageIds(file, section).filter((id) => !moving.has(id))
   let index = current.length
   if (position.after) {
     const at = current.indexOf(position.after)
@@ -342,11 +341,17 @@ function placeInSection(file: string, section: string, ids: string[], position: 
   return order
 }
 
+function sectionImageIds(file: string, section: string): string[] {
+  return (db.query("select id from images where file = ? and section = ? order by ord").all(file, section) as Row[]).map((r) => r.id)
+}
+
 function applyOrder(file: string, section: string, order: string[]) {
+  const rows = db.query("select id, ord from images where file = ? and section = ?").all(file, section) as Row[]
+  const current = new Map(rows.map((r) => [r.id as string, r.ord as number]))
   order.forEach((id, i) => {
+    if (current.get(id) === i) return
     const image = getImage(file, id)
     if (!image) return
-    if (image.section === section && image.order === i) return
     updateImageRow(file, { ...image, section, order: i, updatedAt: Date.now() })
   })
 }
@@ -511,7 +516,7 @@ export function moveImages(
       const previous = new Set(images.map((i) => i.section).filter((s): s is string => !!s && s !== target.section))
       applyOrder(file, target.section, placeInSection(file, target.section, ids, target))
       for (const section of previous) {
-        applyOrder(file, section, listImages(file).filter((i) => i.section === section).map((i) => i.id))
+        applyOrder(file, section, sectionImageIds(file, section))
       }
     } else {
       let x = target.x

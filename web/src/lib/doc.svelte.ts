@@ -23,8 +23,24 @@ class DocState {
   #layout: Layout | null = null
   #layoutVersion = -1
   #ws: WebSocket | null = null
+  #bump = 0
+  #lastBump = 0
   #retry = 0
   #timer: ReturnType<typeof setTimeout> | null = null
+
+  /**
+   * Section and image changes arrive one message each, often hundreds at once while an agent works.
+   * Relayout for a burst of them together, and at most every 120ms while they keep coming.
+   */
+  #changed() {
+    if (this.#bump) return
+    const wait = Math.max(0, this.#lastBump + 120 - performance.now())
+    this.#bump = setTimeout(() => {
+      this.#bump = 0
+      this.#lastBump = performance.now()
+      this.version++
+    }, wait) as unknown as number
+  }
 
   get layout(): Layout {
     if (!this.#layout || this.#layoutVersion !== this.version) {
@@ -96,19 +112,19 @@ class DocState {
         break
       case "section":
         this.sections.set(m.section.id, m.section)
-        this.version++
+        this.#changed()
         break
       case "section.remove":
         this.sections.delete(m.id)
-        this.version++
+        this.#changed()
         break
       case "image":
         this.images.set(m.image.id, m.image)
-        this.version++
+        this.#changed()
         break
       case "image.remove":
         this.images.delete(m.id)
-        this.version++
+        this.#changed()
         break
       case "comment": {
         const i = this.comments.findIndex((c) => c.id === m.comment.id)

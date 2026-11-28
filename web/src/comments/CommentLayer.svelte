@@ -10,6 +10,7 @@
   import Composer from "./Composer.svelte"
   import Thread from "./Thread.svelte"
 
+  /** x, y: the world point the pin sits on. Pins are placed by CSS from the camera variables Canvas sets. */
   type Item = { comment: Comment; rect: Rect; x: number; y: number; area: boolean }
   type Cluster = { items: Item[]; x: number; y: number }
 
@@ -18,43 +19,76 @@
   const items = $derived.by(() => {
     void doc.version
     const lay = doc.layout
-    const cam = view.camera
     const out: Item[] = []
     for (const comment of doc.comments) {
       if (!prefs.showAddressed && comment.status === "addressed" && ui.open !== comment.id) continue
       const rect = anchorRect(comment.anchor, lay.images)
       if (!rect) continue
       const area = rect.w > 0 && rect.h > 0
-      const p = worldToScreen(area ? rect.x + rect.w : rect.x, rect.y)
-      void cam
-      if (p.x < -80 || p.y < -80 || p.x > view.width + 80 || p.y > view.height + 120) {
-        if (!area) continue
-        const a = worldToScreen(rect.x, rect.y)
-        if (a.x > view.width || a.y > view.height || p.x < 0 || a.y + rect.h * cam.scale < 0) continue
-      }
-      out.push({ comment, rect, x: p.x, y: p.y, area })
+      out.push({ comment, rect, x: area ? rect.x + rect.w : rect.x, y: rect.y, area })
     }
     return out
   })
 
+  // Clustering depends on zoom but not on panning. Zoom is bucketed (8 steps per doubling) so a pinch
+  // reclusters now and then rather than every frame.
+  const bucket = $derived(Math.round(Math.log2(view.camera.scale) * 8))
+
   const groups = $derived.by(() => {
+    const radius = CLUSTER_RADIUS / 2 ** (bucket / 8)
     const clusters: Cluster[] = []
+    const cells = new Map<string, Cluster[]>()
+    const key = (cx: number, cy: number) => `${cx},${cy}`
     for (const item of items) {
       if (item.comment.id === ui.open) {
         clusters.push({ items: [item], x: item.x, y: item.y })
         continue
       }
-      const near = clusters.find(
-        (c) => c.items[0]!.comment.id !== ui.open && Math.hypot(c.x - item.x, c.y - item.y) < CLUSTER_RADIUS,
-      )
+      const cx = Math.floor(item.x / radius)
+      const cy = Math.floor(item.y / radius)
+      let near: Cluster | undefined
+      for (let dy = -1; dy <= 1 && !near; dy++) {
+        for (let dx = -1; dx <= 1 && !near; dx++) {
+          near = cells.get(key(cx + dx, cy + dy))?.find((c) => Math.hypot(c.x - item.x, c.y - item.y) < radius)
+        }
+      }
       if (near) {
         near.items.push(item)
         near.x = (near.x * (near.items.length - 1) + item.x) / near.items.length
         near.y = (near.y * (near.items.length - 1) + item.y) / near.items.length
-      } else clusters.push({ items: [item], x: item.x, y: item.y })
+      } else {
+        const cluster = { items: [item], x: item.x, y: item.y }
+        clusters.push(cluster)
+        const list = cells.get(key(cx, cy)) ?? []
+        list.push(cluster)
+        cells.set(key(cx, cy), list)
+      }
     }
     return clusters
   })
+
+  // Only pins near the viewport are in the DOM: the viewport plus at least half a screen each side,
+  // snapped to half-screen steps so the set changes now and then while panning, not every frame.
+  const step = $derived({ x: view.width / 2 / 2 ** (bucket / 8), y: view.height / 2 / 2 ** (bucket / 8) })
+  const cellX = $derived(Math.floor(-view.camera.x / view.camera.scale / step.x))
+  const cellY = $derived(Math.floor(-view.camera.y / view.camera.scale / step.y))
+  const shown = $derived.by(() => {
+    if (!step.x || !step.y) return groups
+    const x0 = (cellX - 1) * step.x
+    const y0 = (cellY - 1) * step.y
+    const x1 = (cellX + 4) * step.x
+    const y1 = (cellY + 4) * step.y
+    return groups.filter((cluster) => {
+      if (cluster.x >= x0 && cluster.x <= x1 && cluster.y >= y0 && cluster.y <= y1) return true
+      const item = cluster.items[0]!
+      if (cluster.items.length > 1 || !item.area) return item.comment.id === ui.open
+      const r = item.rect
+      return r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0
+    })
+  })
+
+  const openItem = $derived(items.find((i) => i.comment.id === ui.open) ?? null)
+  const openAt = $derived(openItem ? worldToScreen(openItem.x, openItem.y) : null)
 
   let hovered = $state<string | null>(null)
   let idle = $state(true)
@@ -66,10 +100,9 @@
     idleTimer = setTimeout(() => (idle = true), 1200)
   })
 
-  function screenRect(r: Rect) {
-    const p = worldToScreen(r.x, r.y)
-    return { x: p.x, y: p.y, w: r.w * view.camera.scale, h: r.h * view.camera.scale }
-  }
+  /** Inline style placing an element at a world point (and optionally sizing it) via the camera CSS variables. */
+  const at = (x: number, y: number, w?: number, h?: number) =>
+    `--wx:${x};--wy:${y}${w === undefined ? "" : `;--ww:${w};--wh:${h}`}`
 
   function openCluster(cluster: Cluster) {
     let rect: Rect | null = null
@@ -100,99 +133,97 @@
 
   const stop = (e: Event) => e.stopPropagation()
   const draftRect = $derived.by(() => {
-    void view.camera
     void doc.version
     if (!ui.draft) return null
     return anchorRect(ui.draft.anchor, doc.layout.images)
   })
+  const draftAt = $derived.by(() => {
+    if (!draftRect) return null
+    const area = draftRect.w > 0 && draftRect.h > 0
+    return { area, ...worldToScreen(area ? draftRect.x + draftRect.w : draftRect.x, draftRect.y) }
+  })
 </script>
 
 <div class="layer">
-  {#each groups as cluster (cluster.items.map((i) => i.comment.id).join(","))}
+  {#each shown as cluster (cluster.items.map((i) => i.comment.id).join(","))}
     {#if cluster.items.length === 1}
       {@const item = cluster.items[0]!}
       {@const c = item.comment}
       {@const active = ui.open === c.id || hovered === c.id}
       {#if item.area}
-        {@const s = screenRect(item.rect)}
         <div
-          class="area"
+          class="area world"
           class:active
           class:addressed={c.status === "addressed"}
-          style:left="{s.x}px"
-          style:top="{s.y}px"
-          style:width="{s.w}px"
-          style:height="{s.h}px"
+          style={at(item.rect.x, item.rect.y, item.rect.w, item.rect.h)}
           style:--color={palette(c.author.id).solid}
         ></div>
       {/if}
-      <button
-        class="pin"
-        class:active
-        class:addressed={c.status === "addressed"}
-        style:left="{item.x}px"
-        style:top="{item.y}px"
-        onpointerdown={stop}
-        onclick={() => {
-          ui.draft = null
-          ui.open = ui.open === c.id ? null : c.id
-        }}
-        onpointerenter={() => (hovered = c.id)}
-        onpointerleave={() => hovered === c.id && (hovered = null)}
-        aria-label="Comment by {c.author.name}"
-      >
-        <Avatar id={c.author.id} size={24} />
-        {#if c.status === "read"}
-          <span class="badge read" title="Seen by an agent"></span>
-        {:else if c.status === "addressed"}
-          <span class="badge done" title="Addressed by an agent">
-            <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 5.2 4.1 7.2 8 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-          </span>
+      <div class="world" style={at(item.x, item.y)}>
+        <button
+          class="pin"
+          class:active
+          class:addressed={c.status === "addressed"}
+          onpointerdown={stop}
+          onclick={() => {
+            ui.draft = null
+            ui.open = ui.open === c.id ? null : c.id
+          }}
+          onpointerenter={() => (hovered = c.id)}
+          onpointerleave={() => hovered === c.id && (hovered = null)}
+          aria-label="Comment by {c.author.name}"
+        >
+          <Avatar id={c.author.id} size={24} />
+          {#if c.status === "read"}
+            <span class="badge read" title="Seen by an agent"></span>
+          {:else if c.status === "addressed"}
+            <span class="badge done" title="Addressed by an agent">
+              <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 5.2 4.1 7.2 8 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </span>
+          {/if}
+        </button>
+        {#if hovered === c.id && ui.open !== c.id}
+          <div class="preview">
+            <div class="preview-name">{c.author.name}</div>
+            <div class="preview-body">{c.body}</div>
+          </div>
         {/if}
-      </button>
-      {#if hovered === c.id && ui.open !== c.id}
-        <div class="preview" style:left="{item.x + 40}px" style:top="{item.y - 36}px">
-          <div class="preview-name">{c.author.name}</div>
-          <div class="preview-body">{c.body}</div>
-        </div>
-      {/if}
-      {#if ui.open === c.id}
-        <Thread comment={c} x={item.x} y={item.y} />
-      {/if}
+      </div>
     {:else}
       {@const showCount = !idle || hovered === cluster.items[0]!.comment.id}
-      <button
-        class="cluster"
-        style:left="{cluster.x}px"
-        style:top="{cluster.y}px"
-        onpointerdown={stop}
-        onclick={() => openCluster(cluster)}
-        onpointerenter={() => (hovered = cluster.items[0]!.comment.id)}
-        onpointerleave={() => (hovered = null)}
-        aria-label="{cluster.items.length} comments"
-      >
-        <span class="count" class:show={showCount}>{cluster.items.length}</span>
-        <span class="faces" class:show={!showCount}>
-          {#each authors(cluster) as id (id)}
-            <Avatar {id} size={18} ring />
-          {/each}
-        </span>
-      </button>
+      <div class="world" style={at(cluster.x, cluster.y)}>
+        <button
+          class="cluster"
+          onpointerdown={stop}
+          onclick={() => openCluster(cluster)}
+          onpointerenter={() => (hovered = cluster.items[0]!.comment.id)}
+          onpointerleave={() => (hovered = null)}
+          aria-label="{cluster.items.length} comments"
+        >
+          <span class="count" class:show={showCount}>{cluster.items.length}</span>
+          <span class="faces" class:show={!showCount}>
+            {#each authors(cluster) as id (id)}
+              <Avatar {id} size={18} ring />
+            {/each}
+          </span>
+        </button>
+      </div>
     {/if}
   {/each}
 
-  {#if ui.band}
-    {@const s = screenRect(ui.band)}
-    <div class="band" style:left="{s.x}px" style:top="{s.y}px" style:width="{s.w}px" style:height="{s.h}px"></div>
+  {#if openItem && openAt}
+    <Thread comment={openItem.comment} x={openAt.x} y={openAt.y} />
   {/if}
 
-  {#if ui.draft && draftRect}
-    {@const area = draftRect.w > 0 && draftRect.h > 0}
-    {@const s = screenRect(draftRect)}
-    {#if area}
-      <div class="band" style:left="{s.x}px" style:top="{s.y}px" style:width="{s.w}px" style:height="{s.h}px"></div>
+  {#if ui.band}
+    <div class="band world" style={at(ui.band.x, ui.band.y, ui.band.w, ui.band.h)}></div>
+  {/if}
+
+  {#if ui.draft && draftRect && draftAt}
+    {#if draftAt.area}
+      <div class="band world" style={at(draftRect.x, draftRect.y, draftRect.w, draftRect.h)}></div>
     {/if}
-    <Composer x={area ? s.x + s.w : s.x} y={s.y} />
+    <Composer x={draftAt.x} y={draftAt.y} />
   {/if}
 </div>
 
@@ -201,6 +232,18 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+  }
+  /* Placed at a world point from the camera variables, so panning and zooming restyle without rerendering. */
+  .world {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform: translate(calc(var(--wx) * var(--s) * 1px + var(--cx)), calc(var(--wy) * var(--s) * 1px + var(--cy)));
+  }
+  .area.world,
+  .band.world {
+    width: calc(var(--ww) * var(--s) * 1px);
+    height: calc(var(--wh) * var(--s) * 1px);
   }
   .pin,
   .cluster {
@@ -307,6 +350,8 @@
   }
   .preview {
     position: absolute;
+    left: 40px;
+    top: -36px;
     max-width: 260px;
     padding: 8px 10px;
     border-radius: 10px;

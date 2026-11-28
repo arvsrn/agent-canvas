@@ -2,7 +2,7 @@ import type { ServerWebSocket } from "bun"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { Author, ClientMessage, Peer, ServerMessage } from "../shared/types"
-import { getAsset, ingest, pickTier } from "./assets"
+import { backfillSquares, getAsset, ingest, pickTier, SQUARES, squareBatch, type Square } from "./assets"
 import { fileUrl, handleMcp } from "./mcp"
 import * as store from "./store"
 
@@ -95,6 +95,16 @@ const server = Bun.serve<Conn>({
         })
       }
 
+      const squareMatch = path.match(/^\/thumbs\/(\d+)$/)
+      if (squareMatch) {
+        const size = Number(squareMatch[1]) as Square
+        const hashes = (url.searchParams.get("h") ?? "").split(",").filter(Boolean).slice(0, 256)
+        if (!SQUARES.includes(size) || !hashes.length) return new Response("Bad request", { status: 400 })
+        return new Response(await squareBatch(hashes, size), {
+          headers: { "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" },
+        })
+      }
+
       if (existsSync(DIST)) {
         const candidate = join(DIST, path)
         if (path !== "/" && candidate.startsWith(DIST) && existsSync(candidate) && !candidate.endsWith("/")) {
@@ -168,5 +178,7 @@ const server = Bun.serve<Conn>({
     },
   },
 })
+
+void backfillSquares()
 
 console.log(`agent-canvas server on http://localhost:${server.port}  (MCP: http://localhost:${server.port}/mcp)`)

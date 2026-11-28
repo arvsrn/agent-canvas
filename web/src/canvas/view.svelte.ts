@@ -12,11 +12,14 @@ import {
   VIEWPORT_PADDING,
 } from "./camera"
 
-export const view = $state({
-  camera: { x: 0, y: 0, scale: 1 } as Camera,
-  width: 0,
-  height: 0,
-})
+class View {
+  /** Raw, not deep state: it's replaced whole on every pan and zoom and read in hot loops. */
+  camera = $state.raw<Camera>({ x: 0, y: 0, scale: 1 })
+  width = $state(0)
+  height = $state(0)
+}
+
+export const view = new View()
 
 let animation = 0
 
@@ -98,11 +101,11 @@ export function worldToScreen(x: number, y: number) {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 function save() {
-  if (saveTimer) clearTimeout(saveTimer)
+  if (saveTimer) return
   const file = doc.fileId
-  if (!file) return
   saveTimer = setTimeout(() => {
-    localStorage.setItem(`agent-canvas.camera.${file}`, JSON.stringify(view.camera))
+    saveTimer = null
+    if (file && file === doc.fileId) localStorage.setItem(`agent-canvas.camera.${file}`, JSON.stringify(view.camera))
   }, 250)
 }
 

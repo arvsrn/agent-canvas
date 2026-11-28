@@ -40,14 +40,17 @@ curl -F image=@shot.png -F title="Settings dialog, dark mode" -F section=dialogs
 ## How it's built
 
 - `shared/layout.ts`: section grid layout and relative section placement, used by server and client.
-- `server/`: Bun, SQLite (`bun:sqlite`), sharp. Images are stored by content hash with 256px and 1024px versions.
+- `server/`: Bun, SQLite (`bun:sqlite`), sharp. Images are stored by content hash with 256px and 1024px versions, plus 32, 128 and 512px squares (the image stretched to fill) that the client packs into texture atlases. `/thumbs/<size>?h=<hash>,…` returns many squares in one response.
   - `mcp.ts`: tools and instructions. Every call is logged to the `mcp_log` table for reviewing how agents use it.
   - `render.ts`: server-side rendering for `view`, `get_image` and `view_comments`.
   - `index.ts`: HTTP, assets, and the per-file WebSocket (changes, presence, cursors).
 - `web/`: Svelte 5. Three layers:
-  - WebGPU (`canvas/renderer.ts`): sections, images, pixel grid at 800%+. Images use nearest sampling when magnified and mipmaps when minified. Each image loads at the resolution its on-screen size needs. Off-screen images aren't drawn, and GPU memory is capped with least-recently-used eviction.
+  - Scene (`canvas/scene.ts`): the layout packed into flat arrays with a uniform grid over the images, rebuilt only when the document changes. Culling and hit testing cost what's on screen, not what's in the file.
+  - WebGPU (`canvas/renderer.ts`): sections, images, pixel grid at 800%+. Images up to 640 device pixels draw from atlas pages of square thumbnails (32, 128 or 512px slots by on-screen size), one instanced draw call per page. Bigger ones get their own texture at the server tier they need, with nearest sampling when magnified. Loads go nearest-to-centre first, and atlas slots and textures are evicted least recently drawn first.
   - Canvas 2D (`canvas/labels.ts`): section chips and image titles at a fixed screen size.
-  - DOM: comments, clusters, cursors, menus.
+  - DOM: comments, clusters, cursors, menus. Pins sit at world positions and are placed in CSS from `--cx`, `--cy` and `--s` on the canvas, so panning doesn't rerender them. Only pins near the viewport are in the DOM.
+
+Performance: press Shift+P (or add `?perf` to the URL) for frame times, draw calls and texture memory. `bun scripts/bulk.ts 30000` fills a file with 30,000 images from existing assets, and `scripts/bench.browser.js` drives a fixed pan and zoom path in the page and reports per-frame main-thread time.
 
 Reviewing agent behaviour:
 

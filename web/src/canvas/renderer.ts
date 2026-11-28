@@ -1,4 +1,4 @@
-import type { Rect } from "../../../shared/layout"
+import { assetHashes, type Scene } from "./scene"
 import type { Camera } from "./camera"
 
 export type RGBA = [number, number, number, number]
@@ -11,16 +11,27 @@ export type Palette = {
   grid: RGBA
 }
 
-export type FrameImage = { id: string; rect: Rect; asset: string; width: number; height: number }
-
 export type Frame = {
   camera: Camera
   dpr: number
   width: number
   height: number
   palette: Palette
-  sections: Rect[]
-  images: FrameImage[]
+  scene: Scene
+  /** Indices into the scene of the images to consider this frame. */
+  visible: Int32Array
+  visibleCount: number
+}
+
+export type Stats = {
+  visible: number
+  atlas: number
+  dedicated: number
+  placeholders: number
+  drawCalls: number
+  pages: number
+  textureMB: number
+  loading: number
 }
 
 const VIEW_WGSL = /* wgsl */ `
@@ -87,6 +98,59 @@ struct VOut {
 }
 `
 
+/** Solid placeholders: just a rect and the colour from the view uniform's spare slot. */
+const FLAT_WGSL = VIEW_WGSL + /* wgsl */ `
+@group(0) @binding(1) var<uniform> flat: vec4f;
+
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) rect: vec4f) -> @builtin(position) vec4f {
+  let p0 = round(rect.xy * view.scale + view.offset);
+  let p1 = max(round((rect.xy + rect.zw) * view.scale + view.offset), p0 + vec2f(1.0));
+  return toClip(mix(p0, p1, CORNERS[vi]));
+}
+
+@fragment fn fs() -> @location(0) vec4f {
+  return vec4f(flat.rgb * flat.a, flat.a);
+}
+`
+
+/**
+ * Thumbnails from an atlas page. Each slot is a square holding the whole image stretched to fit,
+ * so one instance is a rect plus a slot. The level of detail is picked per instance and the UVs
+ * clamped inside the slot so neighbours never bleed in, at any mip level.
+ */
+const ATLAS_WGSL = VIEW_WGSL + /* wgsl */ `
+@group(1) @binding(0) var tex: texture_2d<f32>;
+@group(1) @binding(1) var samp: sampler;
+
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) box: vec4f,
+  @location(2) @interpolate(flat) lod: f32,
+}
+
+// slot: u0, v0, size in uv, size in texels
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) rect: vec4f, @location(1) slot: vec4f) -> VOut {
+  let c = CORNERS[vi];
+  let p0 = round(rect.xy * view.scale + view.offset);
+  let p1 = max(round((rect.xy + rect.zw) * view.scale + view.offset), p0 + vec2f(1.0));
+  let px = p1 - p0;
+  let texels = slot.w;
+  let lod = clamp(log2(max(texels / px.x, texels / px.y)), 0.0, log2(texels));
+  let inset = 0.5 * exp2(ceil(lod)) * slot.z / texels;
+  var out: VOut;
+  out.pos = toClip(mix(p0, p1, c));
+  out.uv = slot.xy + c * slot.z;
+  out.box = vec4f(slot.xy + vec2f(inset), slot.xy + vec2f(slot.z - inset));
+  out.lod = lod;
+  return out;
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  return textureSampleLevel(tex, samp, clamp(in.uv, in.box.xy, in.box.zw), in.lod);
+}
+`
+
 const IMAGE_WGSL = VIEW_WGSL + /* wgsl */ `
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
@@ -117,28 +181,32 @@ const GRID_WGSL = VIEW_WGSL + /* wgsl */ `
   return vec4f(p[vi], 0.0, 1.0);
 }
 
+// Each line starts at its grid position rounded to a device pixel (the same snap as image
+// edges) and is exactly one CSS pixel wide, so it never thickens or thins as the camera moves.
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let world = (pos.xy - view.offset) / view.scale;
-  let f = fract(world);
-  let dist = min(f, vec2f(1.0) - f) * view.scale;
-  let line = select(0.0, 1.0, min(dist.x, dist.y) < 0.5 * view.dpr);
-  let a = view.gridColor.a * line * view.grid;
+  let px = floor(pos.xy);
+  let width = max(1.0, round(view.dpr));
+  let k = floor((px + 0.5 - view.offset) / view.scale);
+  let d = px - round(k * view.scale + view.offset);
+  let on = (d.x >= 0.0 && d.x < width) || (d.y >= 0.0 && d.y < width);
+  let a = view.gridColor.a * select(0.0, 1.0, on) * view.grid;
   return vec4f(view.gridColor.rgb * a, a);
 }
 `
 
+/** 2×2 box filter from the level above. Drawn with a viewport, so it can fill one atlas slot. */
 const MIP_WGSL = /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var samp: sampler;
-struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
-@vertex fn vs(@builtin(vertex_index) vi: u32) -> VOut {
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
   let p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
-  var out: VOut;
-  out.pos = vec4f(p[vi], 0.0, 1.0);
-  out.uv = vec2f(p[vi].x * 0.5 + 0.5, 0.5 - p[vi].y * 0.5);
-  return out;
+  return vec4f(p[vi], 0.0, 1.0);
 }
-@fragment fn fs(in: VOut) -> @location(0) vec4f { return textureSample(src, samp, in.uv); }
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let m = vec2i(textureDimensions(src)) - 1;
+  let p = vec2i(pos.xy) * 2;
+  return (textureLoad(src, min(p, m), 0) + textureLoad(src, min(p + vec2i(1, 0), m), 0) +
+    textureLoad(src, min(p + vec2i(0, 1), m), 0) + textureLoad(src, min(p + vec2i(1, 1), m), 0)) * 0.25;
+}
 `
 
 const BLEND: GPUBlendState = {
@@ -147,8 +215,22 @@ const BLEND: GPUBlendState = {
 }
 
 const RECT_FLOATS = 14
-const TEXTURE_BUDGET = 768 * 1024 * 1024
-const MAX_LOADS = 6
+const ATLAS_FLOATS = 8
+const PAGE = 4096
+/**
+ * Atlas levels: on-screen sizes (device pixels, longest side) up to `max` draw from `slot`-sized
+ * squares. Bigger images get their own texture. Pages are made as needed, up to `pages`.
+ */
+const LEVELS = [
+  { slot: 32, max: 40, pages: 4 },
+  { slot: 128, max: 160, pages: 3 },
+  { slot: 512, max: 640, pages: 2 },
+] as const
+const DEDICATED = LEVELS.length
+const DEDICATED_BUDGET = 384 * 1024 * 1024
+const BATCH = [96, 32, 8]
+const MAX_BATCHES = 6
+const MAX_DEDICATED_LOADS = 4
 
 /** Server keeps 256px and 1024px copies next to the original. */
 export function tierFor(width: number, want: number) {
@@ -157,12 +239,70 @@ export function tierFor(width: number, want: number) {
   return width
 }
 
-type Entry = {
-  tier: number
-  texture: GPUTexture
-  bind: GPUBindGroup
-  bytes: number
-  used: number
+type Page = { texture: GPUTexture; bind: GPUBindGroup; levels: GPUTextureView[]; sources: GPUBindGroup[] }
+
+class Atlas {
+  readonly perRow: number
+  readonly perPage: number
+  readonly levels: number
+  readonly pages: Page[] = []
+  readonly owner: Int32Array
+  readonly used: Uint32Array
+  readonly free: number[] = []
+  /** Frame until which new loads at this level wait, after it ran out of room. */
+  fullUntil = 0
+
+  constructor(
+    readonly slot: number,
+    readonly maxPages: number,
+    readonly makePage: (levels: number) => Page,
+  ) {
+    this.perRow = PAGE / slot
+    this.perPage = this.perRow * this.perRow
+    this.levels = Math.log2(slot) + 1
+    this.owner = new Int32Array(this.perPage * maxPages).fill(-1)
+    this.used = new Uint32Array(this.perPage * maxPages)
+  }
+
+  get bytes() {
+    return this.pages.length * PAGE * PAGE * 4 * (4 / 3)
+  }
+
+  /** A free slot, making a page or evicting the least recently drawn slots if needed. -1 when everything is on screen. */
+  alloc(frame: number, evicted: (asset: number) => void): number {
+    if (!this.free.length) {
+      if (this.pages.length < this.maxPages) {
+        const base = this.pages.length * this.perPage
+        this.pages.push(this.makePage(this.levels))
+        for (let s = this.perPage - 1; s >= 0; s--) this.free.push(base + s)
+      } else {
+        const stale: number[] = []
+        for (let s = 0; s < this.owner.length; s++) if (this.owner[s]! >= 0 && this.used[s]! + 1 < frame) stale.push(s)
+        stale.sort((a, b) => this.used[a]! - this.used[b]!)
+        const n = Math.min(stale.length, Math.max(1, this.owner.length >> 4))
+        for (let k = 0; k < n; k++) {
+          const s = stale[k]!
+          evicted(this.owner[s]!)
+          this.owner[s] = -1
+          this.free.push(s)
+        }
+      }
+    }
+    return this.free.pop() ?? -1
+  }
+
+  origin(slot: number) {
+    const i = slot % this.perPage
+    return { page: Math.floor(slot / this.perPage), x: (i % this.perRow) * this.slot, y: Math.floor(i / this.perRow) * this.slot }
+  }
+}
+
+type Dedicated = { tier: number; texture: GPUTexture; bind: GPUBindGroup; bytes: number; used: number }
+
+/** Growable typed array helpers, so frames reuse their buffers. */
+function grow<T extends Float32Array | Int32Array>(a: T, n: number, make: (n: number) => T): T {
+  if (a.length >= n) return a
+  return make(Math.max(n, a.length * 2))
 }
 
 export class Renderer {
@@ -170,21 +310,51 @@ export class Renderer {
   #context: GPUCanvasContext
   #format: GPUTextureFormat
   #view: GPUBuffer
+  #flat: GPUBuffer
   #viewBind: GPUBindGroup
+  #flatBind: GPUBindGroup
   #rectPipeline: GPURenderPipeline
+  #flatPipeline: GPURenderPipeline
+  #atlasPipeline: GPURenderPipeline
   #imagePipeline: GPURenderPipeline
   #gridPipeline: GPURenderPipeline
   #mipPipeline: GPURenderPipeline
-  #imageLayout: GPUBindGroupLayout
-  #sampler: GPUSampler
-  #mipSampler: GPUSampler
+  #textureLayout: GPUBindGroupLayout
+  #nearest: GPUSampler
+  #linear: GPUSampler
+
+  #atlases: Atlas[]
+  /** Per asset: the atlas slot at each level (-1 when absent). */
+  #slots: Int32Array[] = LEVELS.map(() => new Int32Array(0))
+  #dedicated: (Dedicated | undefined)[] = []
+  #dedicatedBytes = 0
+  /** Per asset bit flags, one bit per level plus one for the dedicated texture. */
+  #loading = new Uint8Array(0)
+  #failed = new Uint8Array(0)
+  #batches = 0
+  #dedicatedLoads = 0
+  #retryAt = 0
+
+  // Per-frame scratch, reused.
+  #viewData = new Float32Array(16)
+  #rects = new Float32Array(1024)
+  #flats = new Float32Array(1024)
+  #atlasData = new Float32Array(1024)
+  #imageData = new Float32Array(256)
+  #choice = new Int32Array(1024)
+  #pageCount = new Int32Array(16)
+  #pageCursor = new Int32Array(16)
+  #dedicatedDraws: Dedicated[] = []
+  #wantAsset = new Int32Array(1024)
+  #wantLevel = new Int32Array(1024)
+  #wantTier = new Int32Array(1024)
+  #wantDist = new Float32Array(1024)
   #rectBuffer: GPUBuffer | null = null
+  #flatBuffer: GPUBuffer | null = null
+  #atlasBuffer: GPUBuffer | null = null
   #imageBuffer: GPUBuffer | null = null
-  #entries = new Map<string, Entry>()
-  #loading = new Map<string, number>()
-  #failed = new Set<string>()
-  #bytes = 0
   #frame = 0
+  stats: Stats = { visible: 0, atlas: 0, dedicated: 0, placeholders: 0, drawCalls: 0, pages: 0, textureMB: 0, loading: 0 }
   onChange: () => void = () => {}
   lost = false
 
@@ -211,11 +381,24 @@ export class Renderer {
     })
 
     this.#view = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-    const viewLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }],
+    this.#flat = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+    const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
+    const viewLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: both, buffer: {} }] })
+    const flatLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: both, buffer: {} },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+      ],
     })
     this.#viewBind = device.createBindGroup({ layout: viewLayout, entries: [{ binding: 0, resource: { buffer: this.#view } }] })
-    this.#imageLayout = device.createBindGroupLayout({
+    this.#flatBind = device.createBindGroup({
+      layout: flatLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.#view } },
+        { binding: 1, resource: { buffer: this.#flat } },
+      ],
+    })
+    this.#textureLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
@@ -223,45 +406,31 @@ export class Renderer {
     })
 
     const target: GPUColorTargetState = { format: this.#format, blend: BLEND }
-    const rectModule = device.createShaderModule({ code: RECT_WGSL })
-    this.#rectPipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout] }),
-      vertex: {
-        module: rectModule,
-        entryPoint: "vs",
-        buffers: [
-          {
-            arrayStride: RECT_FLOATS * 4,
-            stepMode: "instance",
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: "float32x4" },
-              { shaderLocation: 1, offset: 16, format: "float32x4" },
-              { shaderLocation: 2, offset: 32, format: "float32x4" },
-              { shaderLocation: 3, offset: 48, format: "float32x2" },
-            ],
-          },
-        ],
-      },
-      fragment: { module: rectModule, entryPoint: "fs", targets: [target] },
-    })
-
-    const imageModule = device.createShaderModule({ code: IMAGE_WGSL })
-    this.#imagePipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout, this.#imageLayout] }),
-      vertex: {
-        module: imageModule,
-        entryPoint: "vs",
-        buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
-      },
-      fragment: { module: imageModule, entryPoint: "fs", targets: [target] },
-    })
-
-    const gridModule = device.createShaderModule({ code: GRID_WGSL })
-    this.#gridPipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout] }),
-      vertex: { module: gridModule, entryPoint: "vs" },
-      fragment: { module: gridModule, entryPoint: "fs", targets: [target] },
-    })
+    const pipeline = (code: string, layouts: GPUBindGroupLayout[], buffers: GPUVertexBufferLayout[]) => {
+      const module = device.createShaderModule({ code })
+      return device.createRenderPipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+        vertex: { module, entryPoint: "vs", buffers },
+        fragment: { module, entryPoint: "fs", targets: [target] },
+      })
+    }
+    const instance = (stride: number, formats: GPUVertexFormat[]): GPUVertexBufferLayout => {
+      let offset = 0
+      return {
+        arrayStride: stride,
+        stepMode: "instance",
+        attributes: formats.map((format, i) => {
+          const a = { shaderLocation: i, offset, format }
+          offset += format === "float32x4" ? 16 : 8
+          return a
+        }),
+      }
+    }
+    this.#rectPipeline = pipeline(RECT_WGSL, [viewLayout], [instance(RECT_FLOATS * 4, ["float32x4", "float32x4", "float32x4", "float32x2"])])
+    this.#flatPipeline = pipeline(FLAT_WGSL, [flatLayout], [instance(16, ["float32x4"])])
+    this.#atlasPipeline = pipeline(ATLAS_WGSL, [viewLayout, this.#textureLayout], [instance(ATLAS_FLOATS * 4, ["float32x4", "float32x4"])])
+    this.#imagePipeline = pipeline(IMAGE_WGSL, [viewLayout, this.#textureLayout], [instance(16, ["float32x4"])])
+    this.#gridPipeline = pipeline(GRID_WGSL, [viewLayout], [])
 
     const mipModule = device.createShaderModule({ code: MIP_WGSL })
     this.#mipPipeline = device.createRenderPipeline({
@@ -271,120 +440,490 @@ export class Renderer {
     })
 
     // Hard pixels when magnified, mipmapped when minified.
-    this.#sampler = device.createSampler({ magFilter: "nearest", minFilter: "linear", mipmapFilter: "linear" })
-    this.#mipSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" })
+    this.#nearest = device.createSampler({ magFilter: "nearest", minFilter: "linear", mipmapFilter: "linear" })
+    this.#linear = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
+
+    this.#atlases = LEVELS.map((l) => new Atlas(l.slot, l.pages, (levels) => this.#makePage(levels)))
+  }
+
+  #makePage(levels: number): Page {
+    const device = this.#device
+    const texture = device.createTexture({
+      size: [PAGE, PAGE],
+      format: "rgba8unorm",
+      mipLevelCount: levels,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    const views = Array.from({ length: levels }, (_, level) => texture.createView({ baseMipLevel: level, mipLevelCount: 1 }))
+    return {
+      texture,
+      bind: device.createBindGroup({
+        layout: this.#textureLayout,
+        entries: [
+          { binding: 0, resource: texture.createView() },
+          { binding: 1, resource: this.#linear },
+        ],
+      }),
+      levels: views,
+      sources: views.map((view) =>
+        device.createBindGroup({ layout: this.#mipPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: view }] }),
+      ),
+    }
+  }
+
+  #ensure(assets: number) {
+    if (this.#loading.length >= assets) return
+    const n = Math.max(assets, this.#loading.length * 2, 1024)
+    this.#slots = this.#slots.map((old) => {
+      const next = new Int32Array(n).fill(-1)
+      next.set(old)
+      return next
+    })
+    const loading = new Uint8Array(n)
+    loading.set(this.#loading)
+    this.#loading = loading
+    const failed = new Uint8Array(n)
+    failed.set(this.#failed)
+    this.#failed = failed
   }
 
   draw(frame: Frame) {
-    if (this.lost) return
+    if (this.lost) return this.stats
     const device = this.#device
-    const { camera, dpr, palette } = frame
-    this.#frame++
+    const { camera, dpr, palette, scene, visible, visibleCount } = frame
+    const frameNo = ++this.#frame
+    this.#ensure(assetHashes.length)
+
     const scale = camera.scale * dpr
     const W = Math.max(1, Math.round(frame.width * dpr))
     const H = Math.max(1, Math.round(frame.height * dpr))
     const grid = camera.scale >= 8 ? 1 : 0
-    device.queue.writeBuffer(
-      this.#view,
-      0,
-      new Float32Array([W, H, camera.x * dpr, camera.y * dpr, scale, dpr, grid, 0, ...palette.grid]),
-    )
+    const vd = this.#viewData
+    vd[0] = W
+    vd[1] = H
+    vd[2] = camera.x * dpr
+    vd[3] = camera.y * dpr
+    vd[4] = scale
+    vd[5] = dpr
+    vd[6] = grid
+    vd.set(palette.grid, 8)
+    device.queue.writeBuffer(this.#view, 0, vd)
+    device.queue.writeBuffer(this.#flat, 0, new Float32Array(palette.placeholder))
 
-    const visible = {
-      x: -camera.x / camera.scale,
-      y: -camera.y / camera.scale,
-      w: frame.width / camera.scale,
-      h: frame.height / camera.scale,
+    // Sections.
+    const vx0 = -camera.x / camera.scale
+    const vy0 = -camera.y / camera.scale
+    const vx1 = vx0 + frame.width / camera.scale
+    const vy1 = vy0 + frame.height / camera.scale
+    this.#rects = grow(this.#rects, scene.sectionCount * RECT_FLOATS, (n) => new Float32Array(n))
+    const rects = this.#rects
+    let rectCount = 0
+    const sr = scene.sectionRects
+    for (let i = 0; i < scene.sectionCount; i++) {
+      const x = sr[i * 4]!
+      const y = sr[i * 4 + 1]!
+      const w = sr[i * 4 + 2]!
+      const h = sr[i * 4 + 3]!
+      if (x > vx1 || y > vy1 || x + w < vx0 || y + h < vy0) continue
+      const o = rectCount++ * RECT_FLOATS
+      rects[o] = x
+      rects[o + 1] = y
+      rects[o + 2] = w
+      rects[o + 3] = h
+      rects.set(palette.section, o + 4)
+      rects.set(palette.sectionStroke, o + 8)
+      rects[o + 12] = 6
+      rects[o + 13] = 1
     }
-    const inView = (r: Rect) =>
-      r.x < visible.x + visible.w && r.x + r.w > visible.x && r.y < visible.y + visible.h && r.y + r.h > visible.y
 
-    const rects: number[] = []
-    const pushRect = (r: Rect, fill: RGBA, stroke: RGBA, radius: number, strokeWidth: number) =>
-      rects.push(r.x, r.y, r.w, r.h, ...fill, ...stroke, radius, strokeWidth)
+    // Pick what each visible image draws from: an atlas slot, its own texture, or a placeholder.
+    // choice: >= 0 is (page index across all atlases) << 20 | slot index within the atlas, -1 placeholder, -2 dedicated.
+    this.#choice = grow(this.#choice, visibleCount, (n) => new Int32Array(n))
+    this.#flats = grow(this.#flats, visibleCount * 4, (n) => new Float32Array(n))
+    const want = Math.min(visibleCount, 1 << 16)
+    this.#wantAsset = grow(this.#wantAsset, want, (n) => new Int32Array(n))
+    this.#wantLevel = grow(this.#wantLevel, want, (n) => new Int32Array(n))
+    this.#wantTier = grow(this.#wantTier, want, (n) => new Int32Array(n))
+    this.#wantDist = grow(this.#wantDist, want, (n) => new Float32Array(n))
+    const choice = this.#choice
+    const flats = this.#flats
+    const atlases = this.#atlases
+    const pageBase: number[] = []
+    let totalPages = 0
+    for (const a of atlases) {
+      pageBase.push(totalPages)
+      totalPages += a.pages.length
+    }
+    this.#pageCount = grow(this.#pageCount, totalPages, (n) => new Int32Array(n))
+    const pageCount = this.#pageCount
+    pageCount.fill(0, 0, totalPages)
+    const dedicatedDraws = this.#dedicatedDraws
+    dedicatedDraws.length = 0
+    const slots = this.#slots
+    const loading = this.#loading
+    const failed = this.#failed
+    const r = scene.rects
+    const maxDim = device.limits.maxTextureDimension2D
+    const cx = frame.width / 2
+    const cy = frame.height / 2
+    let flatCount = 0
+    let atlasCount = 0
+    let wantCount = 0
 
-    for (const r of frame.sections) if (inView(r)) pushRect(r, palette.section, palette.sectionStroke, 6, 1)
+    for (let k = 0; k < visibleCount; k++) {
+      const i = visible[k]!
+      const o = i * 4
+      const sw = r[o + 2]! * scale
+      const sh = r[o + 3]! * scale
+      const size = Math.max(sw, sh)
+      const asset = scene.assets[i]!
+      let level: number = DEDICATED
+      for (let l = 0; l < LEVELS.length; l++) {
+        if (size <= LEVELS[l]!.max) {
+          level = l
+          break
+        }
+      }
+      let tier = 0
+      let has = false
+      if (level === DEDICATED) {
+        tier = Math.min(tierFor(scene.widths[i]!, sw), maxDim)
+        const d = this.#dedicated[asset]
+        has = !!d && d.tier >= tier
+      } else has = slots[level]![asset]! >= 0
+      if (!has && size >= 2 && !((loading[asset]! | failed[asset]!) & (1 << level)) && wantCount < want) {
+        const atlas = atlases[level]
+        if (!atlas || atlas.fullUntil <= frameNo) {
+          this.#wantAsset[wantCount] = asset
+          this.#wantLevel[wantCount] = level
+          this.#wantTier[wantCount] = tier
+          const dx = (r[o]! + r[o + 2]! / 2) * camera.scale + camera.x - cx
+          const dy = (r[o + 1]! + r[o + 3]! / 2) * camera.scale + camera.y - cy
+          this.#wantDist[wantCount++] = dx * dx + dy * dy
+        }
+      }
 
-    const draws: { entry: Entry; rect: Rect }[] = []
-    const wanted: { asset: string; tier: number; size: number }[] = []
-    for (const image of frame.images) {
-      const r = image.rect
-      if (!inView(r)) continue
-      const px = r.w * scale
-      if (px < 2) {
-        pushRect(r, palette.placeholder, palette.placeholder, 0, 0)
+      // Best available source: the wanted one, else the sharpest other one we have.
+      let picked = -1
+      if (level === DEDICATED || (level === LEVELS.length - 1 && !has)) {
+        const d = this.#dedicated[asset]
+        if (d) {
+          d.used = frameNo
+          dedicatedDraws.push(d)
+          picked = -2
+        }
+      }
+      if (picked === -1) {
+        const from = level === DEDICATED ? LEVELS.length - 1 : level
+        for (let l = from; l >= 0 && picked === -1; l--) picked = this.#pick(l, asset, frameNo, pageBase)
+        for (let l = from + 1; l < LEVELS.length && picked === -1; l++) picked = this.#pick(l, asset, frameNo, pageBase)
+        if (picked === -1) {
+          const d = this.#dedicated[asset]
+          if (d) {
+            d.used = frameNo
+            dedicatedDraws.push(d)
+            picked = -2
+          }
+        }
+      }
+      choice[k] = picked
+      if (picked >= 0) {
+        pageCount[picked >> 20]!++
+        atlasCount++
+      } else if (picked === -1) {
+        const f = flatCount++ * 4
+        flats[f] = r[o]!
+        flats[f + 1] = r[o + 1]!
+        flats[f + 2] = r[o + 2]!
+        flats[f + 3] = r[o + 3]!
+      }
+    }
+
+    // Atlas instances grouped by page, one draw per page.
+    this.#pageCursor = grow(this.#pageCursor, totalPages, (n) => new Int32Array(n))
+    const cursor = this.#pageCursor
+    let acc = 0
+    for (let p = 0; p < totalPages; p++) {
+      cursor[p] = acc
+      acc += pageCount[p]!
+    }
+    this.#atlasData = grow(this.#atlasData, atlasCount * ATLAS_FLOATS, (n) => new Float32Array(n))
+    this.#imageData = grow(this.#imageData, dedicatedDraws.length * 4, (n) => new Float32Array(n))
+    const ad = this.#atlasData
+    const id = this.#imageData
+    let dedicatedIndex = 0
+    for (let k = 0; k < visibleCount; k++) {
+      const c = choice[k]!
+      if (c === -1) continue
+      const o = visible[k]! * 4
+      if (c === -2) {
+        const d = dedicatedIndex++ * 4
+        id[d] = r[o]!
+        id[d + 1] = r[o + 1]!
+        id[d + 2] = r[o + 2]!
+        id[d + 3] = r[o + 3]!
         continue
       }
-      const maxDim = device.limits.maxTextureDimension2D
-      const tier = Math.min(tierFor(image.width, px), maxDim)
-      const entry = this.#entries.get(image.asset)
-      if (entry) entry.used = this.#frame
-      if (!entry || entry.tier < tier) {
-        if (!this.#failed.has(image.asset)) wanted.push({ asset: image.asset, tier, size: px })
-      }
-      if (entry) draws.push({ entry, rect: r })
-      else pushRect(r, palette.placeholder, palette.placeholder, 0, 0)
+      const page = c >> 20
+      let l = 0
+      while (l + 1 < atlases.length && pageBase[l + 1]! <= page) l++
+      const atlas = atlases[l]!
+      const local = (page - pageBase[l]!) * atlas.perPage + (c & 0xfffff)
+      const at = atlas.origin(local)
+      const a = cursor[page]!++ * ATLAS_FLOATS
+      ad[a] = r[o]!
+      ad[a + 1] = r[o + 1]!
+      ad[a + 2] = r[o + 2]!
+      ad[a + 3] = r[o + 3]!
+      ad[a + 4] = at.x / PAGE
+      ad[a + 5] = at.y / PAGE
+      ad[a + 6] = atlas.slot / PAGE
+      ad[a + 7] = atlas.slot
     }
 
-    this.#rectBuffer = this.#upload(this.#rectBuffer, new Float32Array(rects))
-    const imageData = new Float32Array(draws.length * 4)
-    draws.forEach((d, i) => imageData.set([d.rect.x, d.rect.y, d.rect.w, d.rect.h], i * 4))
-    this.#imageBuffer = this.#upload(this.#imageBuffer, imageData)
+    this.#rectBuffer = this.#upload(this.#rectBuffer, rects, rectCount * RECT_FLOATS)
+    this.#flatBuffer = this.#upload(this.#flatBuffer, flats, flatCount * 4)
+    this.#atlasBuffer = this.#upload(this.#atlasBuffer, ad, atlasCount * ATLAS_FLOATS)
+    this.#imageBuffer = this.#upload(this.#imageBuffer, id, dedicatedDraws.length * 4)
 
     const encoder = device.createCommandEncoder()
-    const [r, g, b] = palette.background
+    const [bgR, bgG, bgB] = palette.background
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.#context.getCurrentTexture().createView(), clearValue: { r, g, b, a: 1 }, loadOp: "clear", storeOp: "store" },
+        {
+          view: this.#context.getCurrentTexture().createView(),
+          clearValue: { r: bgR, g: bgG, b: bgB, a: 1 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
       ],
     })
+    let drawCalls = 0
     pass.setBindGroup(0, this.#viewBind)
-    if (rects.length) {
+    if (rectCount) {
       pass.setPipeline(this.#rectPipeline)
       pass.setVertexBuffer(0, this.#rectBuffer)
-      pass.draw(6, rects.length / RECT_FLOATS)
+      pass.draw(6, rectCount)
+      drawCalls++
     }
-    if (draws.length) {
+    if (flatCount) {
+      pass.setPipeline(this.#flatPipeline)
+      pass.setBindGroup(0, this.#flatBind)
+      pass.setVertexBuffer(0, this.#flatBuffer)
+      pass.draw(6, flatCount)
+      pass.setBindGroup(0, this.#viewBind)
+      drawCalls++
+    }
+    if (atlasCount) {
+      pass.setPipeline(this.#atlasPipeline)
+      pass.setVertexBuffer(0, this.#atlasBuffer)
+      let first = 0
+      for (let l = 0; l < atlases.length; l++) {
+        const atlas = atlases[l]!
+        for (let p = 0; p < atlas.pages.length; p++) {
+          const n = pageCount[pageBase[l]! + p]!
+          if (!n) continue
+          pass.setBindGroup(1, atlas.pages[p]!.bind)
+          pass.draw(6, n, 0, first)
+          first += n
+          drawCalls++
+        }
+      }
+    }
+    if (dedicatedDraws.length) {
       pass.setPipeline(this.#imagePipeline)
       pass.setVertexBuffer(0, this.#imageBuffer)
-      draws.forEach((d, i) => {
-        pass.setBindGroup(1, d.entry.bind)
-        pass.draw(6, 1, 0, i)
-      })
+      for (let k = 0; k < dedicatedDraws.length; k++) {
+        pass.setBindGroup(1, dedicatedDraws[k]!.bind)
+        pass.draw(6, 1, 0, k)
+        drawCalls++
+      }
     }
     if (grid) {
       pass.setPipeline(this.#gridPipeline)
       pass.draw(3)
+      drawCalls++
     }
     pass.end()
     device.queue.submit([encoder.finish()])
 
-    wanted.sort((a, b) => b.size - a.size)
-    for (const w of wanted) {
-      if (this.#loading.size >= MAX_LOADS) break
-      if (this.#loading.has(w.asset)) continue
-      void this.#load(w.asset, w.tier)
-    }
-    this.#evict()
+    if (wantCount) this.#schedule(wantCount)
+    if (this.#dedicatedBytes > DEDICATED_BUDGET) this.#evictDedicated()
+
+    const s = this.stats
+    s.visible = visibleCount
+    s.atlas = atlasCount
+    s.dedicated = dedicatedDraws.length
+    s.placeholders = flatCount
+    s.drawCalls = drawCalls
+    s.pages = totalPages
+    s.textureMB = Math.round((atlases.reduce((n, a) => n + a.bytes, 0) + this.#dedicatedBytes) / 1048576)
+    s.loading = this.#batches + this.#dedicatedLoads
+    return s
   }
 
-  #upload(buffer: GPUBuffer | null, data: Float32Array<ArrayBuffer>) {
-    if (data.byteLength === 0) return buffer
-    if (!buffer || buffer.size < data.byteLength) {
+  /** Atlas page/slot for an asset at a level, marking it used, or -1. */
+  #pick(level: number, asset: number, frameNo: number, pageBase: number[]) {
+    const slot = this.#slots[level]![asset]!
+    if (slot < 0) return -1
+    const atlas = this.#atlases[level]!
+    atlas.used[slot] = frameNo
+    return ((pageBase[level]! + Math.floor(slot / atlas.perPage)) << 20) | slot % atlas.perPage
+  }
+
+  #upload(buffer: GPUBuffer | null, data: Float32Array, floats: number) {
+    if (floats === 0) return buffer
+    const bytes = floats * 4
+    if (!buffer || buffer.size < bytes) {
       buffer?.destroy()
       buffer = this.#device.createBuffer({
-        size: Math.max(1024, 2 ** Math.ceil(Math.log2(data.byteLength))),
+        size: Math.max(1024, 2 ** Math.ceil(Math.log2(bytes))),
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       })
     }
-    this.#device.queue.writeBuffer(buffer, 0, data)
+    this.#device.queue.writeBuffer(buffer, 0, data.buffer, data.byteOffset, bytes)
     return buffer
   }
 
-  async #load(asset: string, tier: number) {
-    this.#loading.set(asset, tier)
+  /** Starts loads for the wanted images nearest the middle of the screen, as many as there's room for. */
+  #schedule(wantCount: number) {
+    const now = performance.now()
+    if (now < this.#retryAt) return
+    const roomBatches = MAX_BATCHES - this.#batches
+    const roomDedicated = MAX_DEDICATED_LOADS - this.#dedicatedLoads
+    if (roomBatches <= 0 && roomDedicated <= 0) return
+    const take = Math.min(wantCount, Math.max(0, roomBatches) * BATCH[0]! + Math.max(0, roomDedicated))
+    const order = nearest(this.#wantDist, wantCount, take)
+    const batches: number[][] = LEVELS.map(() => [])
+    let batchesLeft = roomBatches
+    let dedicatedLeft = roomDedicated
+    const loading = this.#loading
+    for (const k of order) {
+      const asset = this.#wantAsset[k]!
+      const level = this.#wantLevel[k]!
+      const bit = 1 << level
+      if (loading[asset]! & bit) continue
+      if (level === DEDICATED) {
+        if (dedicatedLeft <= 0) continue
+        dedicatedLeft--
+        loading[asset]! |= bit
+        void this.#loadDedicated(asset, this.#wantTier[k]!)
+        continue
+      }
+      const batch = batches[level]!
+      if (!batch.length && batchesLeft <= 0) continue
+      loading[asset]! |= bit
+      batch.push(asset)
+      if (batch.length === 1) batchesLeft--
+      if (batch.length >= BATCH[level]!) {
+        void this.#loadBatch(level, batch.splice(0))
+      }
+    }
+    batches.forEach((batch, level) => batch.length && void this.#loadBatch(level, batch))
+  }
+
+  async #loadBatch(level: number, assets: number[]) {
+    this.#batches++
+    const atlas = this.#atlases[level]!
+    const bit = 1 << level
     try {
-      const res = await fetch(`/assets/${asset}?w=${tier}`)
+      const res = await fetch(`/thumbs/${atlas.slot}?h=${assets.map((a) => assetHashes[a]).join(",")}`)
+      if (!res.ok) throw new Error(`${res.status}`)
+      const buf = await res.arrayBuffer()
+      const head = new Uint32Array(buf, 0, 1 + assets.length)
+      let offset = head.byteLength
+      const bitmaps = await Promise.all(
+        assets.map((_, i) => {
+          const length = head[i + 1]!
+          const start = offset
+          offset += length
+          if (!length) return null
+          return createImageBitmap(new Blob([new Uint8Array(buf, start, length)]), {
+            premultiplyAlpha: "premultiply",
+            colorSpaceConversion: "none",
+            resizeWidth: atlas.slot,
+            resizeHeight: atlas.slot,
+            resizeQuality: "medium",
+          }).catch(() => null)
+        }),
+      )
+      if (this.lost) {
+        for (const b of bitmaps) b?.close()
+        return
+      }
+      const placed: number[] = []
+      bitmaps.forEach((bitmap, i) => {
+        const asset = assets[i]!
+        if (!bitmap) {
+          this.#failed[asset]! |= bit
+          return
+        }
+        if (this.#slots[level]![asset]! < 0) {
+          const slot = atlas.alloc(this.#frame, (evicted) => (this.#slots[level]![evicted] = -1))
+          if (slot < 0) atlas.fullUntil = this.#frame + 120
+          else {
+            const at = atlas.origin(slot)
+            this.#device.queue.copyExternalImageToTexture(
+              { source: bitmap },
+              { texture: atlas.pages[at.page]!.texture, origin: [at.x, at.y], premultipliedAlpha: true },
+              [atlas.slot, atlas.slot],
+            )
+            atlas.owner[slot] = asset
+            atlas.used[slot] = this.#frame
+            this.#slots[level]![asset] = slot
+            placed.push(slot)
+          }
+        }
+        bitmap.close()
+      })
+      if (placed.length) this.#mipSlots(atlas, placed)
+    } catch (error) {
+      console.warn("Could not load thumbnails", error)
+      this.#retryAt = performance.now() + 1000
+    } finally {
+      for (const a of assets) this.#loading[a]! &= ~bit
+      this.#batches--
+      this.onChange()
+    }
+  }
+
+  /** Fills the smaller mip levels of just the given slots. */
+  #mipSlots(atlas: Atlas, slots: number[]) {
+    const encoder = this.#device.createCommandEncoder()
+    const byPage = new Map<number, { x: number; y: number }[]>()
+    for (const slot of slots) {
+      const at = atlas.origin(slot)
+      const list = byPage.get(at.page) ?? []
+      list.push(at)
+      byPage.set(at.page, list)
+    }
+    for (const [p, list] of byPage) {
+      const page = atlas.pages[p]!
+      for (let level = 1; level < atlas.levels; level++) {
+        const size = atlas.slot >> level
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [{ view: page.levels[level]!, loadOp: "load", storeOp: "store" }],
+        })
+        pass.setPipeline(this.#mipPipeline)
+        pass.setBindGroup(0, page.sources[level - 1]!)
+        for (const at of list) {
+          const x = at.x >> level
+          const y = at.y >> level
+          pass.setViewport(x, y, size, size, 0, 1)
+          pass.setScissorRect(x, y, size, size)
+          pass.draw(3)
+        }
+        pass.end()
+      }
+    }
+    this.#device.queue.submit([encoder.finish()])
+  }
+
+  async #loadDedicated(asset: number, tier: number) {
+    this.#dedicatedLoads++
+    const bit = 1 << DEDICATED
+    try {
+      const res = await fetch(`/assets/${assetHashes[asset]}?w=${tier}`)
       if (!res.ok) throw new Error(`${res.status}`)
       const blob = await res.blob()
       let bitmap = await createImageBitmap(blob, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" })
@@ -400,32 +939,31 @@ export class Renderer {
         bitmap = resized
       }
       if (this.lost) return
-      const entry = this.#upload2d(bitmap)
+      const entry = this.#texture(bitmap, tier)
       bitmap.close()
-      const old = this.#entries.get(asset)
+      const old = this.#dedicated[asset]
       if (old) {
         if (old.tier >= entry.tier) {
           entry.texture.destroy()
           return
         }
         old.texture.destroy()
-        this.#bytes -= old.bytes
+        this.#dedicatedBytes -= old.bytes
       }
-      entry.tier = tier
       entry.used = this.#frame
-      this.#entries.set(asset, entry)
-      this.#bytes += entry.bytes
-      this.onChange()
+      this.#dedicated[asset] = entry
+      this.#dedicatedBytes += entry.bytes
     } catch (error) {
-      console.warn("Could not load image", asset, error)
-      this.#failed.add(asset)
+      console.warn("Could not load image", assetHashes[asset], error)
+      this.#failed[asset]! |= bit
     } finally {
-      this.#loading.delete(asset)
+      this.#loading[asset]! &= ~bit
+      this.#dedicatedLoads--
       this.onChange()
     }
   }
 
-  #upload2d(bitmap: ImageBitmap): Entry {
+  #texture(bitmap: ImageBitmap, tier: number): Dedicated {
     const device = this.#device
     const { width, height } = bitmap
     const mips = Math.floor(Math.log2(Math.max(width, height))) + 1
@@ -438,54 +976,93 @@ export class Renderer {
     device.queue.copyExternalImageToTexture({ source: bitmap }, { texture, premultipliedAlpha: true }, [width, height])
     if (mips > 1) {
       const encoder = device.createCommandEncoder()
+      const layout = this.#mipPipeline.getBindGroupLayout(0)
       for (let level = 1; level < mips; level++) {
-        const bind = device.createBindGroup({
-          layout: this.#mipPipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) },
-            { binding: 1, resource: this.#mipSampler },
-          ],
-        })
         const pass = encoder.beginRenderPass({
           colorAttachments: [
             { view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" },
           ],
         })
         pass.setPipeline(this.#mipPipeline)
-        pass.setBindGroup(0, bind)
+        pass.setBindGroup(
+          0,
+          device.createBindGroup({
+            layout,
+            entries: [{ binding: 0, resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) }],
+          }),
+        )
         pass.draw(3)
         pass.end()
       }
       device.queue.submit([encoder.finish()])
     }
     const bind = device.createBindGroup({
-      layout: this.#imageLayout,
+      layout: this.#textureLayout,
       entries: [
         { binding: 0, resource: texture.createView() },
-        { binding: 1, resource: this.#sampler },
+        { binding: 1, resource: this.#nearest },
       ],
     })
-    return { tier: 0, texture, bind, bytes: Math.round(width * height * 4 * 1.34), used: 0 }
+    return { tier, texture, bind, bytes: Math.round(width * height * 4 * (4 / 3)), used: 0 }
   }
 
-  #evict() {
-    if (this.#bytes <= TEXTURE_BUDGET) return
-    const stale = [...this.#entries.entries()].filter(([, e]) => e.used < this.#frame).sort((a, b) => a[1].used - b[1].used)
-    for (const [asset, entry] of stale) {
-      if (this.#bytes <= TEXTURE_BUDGET * 0.8) break
-      entry.texture.destroy()
-      this.#bytes -= entry.bytes
-      this.#entries.delete(asset)
+  #evictDedicated() {
+    const stale: number[] = []
+    this.#dedicated.forEach((d, asset) => d && d.used < this.#frame && stale.push(asset))
+    stale.sort((a, b) => this.#dedicated[a]!.used - this.#dedicated[b]!.used)
+    for (const asset of stale) {
+      if (this.#dedicatedBytes <= DEDICATED_BUDGET * 0.8) break
+      const d = this.#dedicated[asset]!
+      d.texture.destroy()
+      this.#dedicatedBytes -= d.bytes
+      this.#dedicated[asset] = undefined
     }
   }
 
   get busy() {
-    return this.#loading.size > 0
+    return this.#batches + this.#dedicatedLoads > 0
   }
 
   destroy() {
-    for (const e of this.#entries.values()) e.texture.destroy()
-    this.#entries.clear()
+    for (const d of this.#dedicated) d?.texture.destroy()
+    for (const a of this.#atlases) for (const p of a.pages) p.texture.destroy()
     this.#device.destroy()
   }
+}
+
+/** Indices of the `take` smallest values, smallest first, with a bounded max-heap. */
+function nearest(values: Float32Array, count: number, take: number): number[] {
+  if (take <= 0) return []
+  const heap: number[] = []
+  const v = (k: number) => values[heap[k]!]!
+  const up = (k: number) => {
+    while (k > 0) {
+      const parent = (k - 1) >> 1
+      if (v(parent) >= v(k)) break
+      ;[heap[parent], heap[k]] = [heap[k]!, heap[parent]!]
+      k = parent
+    }
+  }
+  const down = (k: number) => {
+    for (;;) {
+      const l = 2 * k + 1
+      const r = l + 1
+      let m = k
+      if (l < heap.length && v(l) > v(m)) m = l
+      if (r < heap.length && v(r) > v(m)) m = r
+      if (m === k) break
+      ;[heap[m], heap[k]] = [heap[k]!, heap[m]!]
+      k = m
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    if (heap.length < take) {
+      heap.push(i)
+      up(heap.length - 1)
+    } else if (values[i]! < v(0)) {
+      heap[0] = i
+      down(0)
+    }
+  }
+  return heap.sort((a, b) => values[a]! - values[b]!)
 }

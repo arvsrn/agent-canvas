@@ -12,6 +12,7 @@ export default defineConfig({
     proxy: {
       "/api": target,
       "/assets": target,
+      "/thumbs": target,
       "/mcp": target,
       "/ws": { target: target.replace("http", "ws"), ws: true },
     },

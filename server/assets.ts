@@ -4,6 +4,9 @@ import { join } from "node:path"
 import { ASSET_DIR, db } from "./db"
 
 export const TIERS = [256, 1024] as const
+/** Square thumbnails for the client's texture atlases: the image stretched to fill a size×size square. */
+export const SQUARES = [32, 128, 512] as const
+export type Square = (typeof SQUARES)[number]
 export type Tier = (typeof TIERS)[number] | "full"
 
 export type Asset = { hash: string; width: number; height: number; mime: string; scale: number }
@@ -54,7 +57,87 @@ export async function ingest(bytes: Uint8Array): Promise<Asset> {
     data.byteLength,
     Date.now(),
   )
+  await Promise.all(SQUARES.map((size) => square(asset, size)))
   return asset
+}
+
+export function squarePath(hash: string, size: Square): string {
+  return join(ASSET_DIR, `${hash}-sq${size}.webp`)
+}
+
+const squares = new Map<string, Promise<Uint8Array | null>>()
+
+/** The square thumbnail's bytes, made on first use from the smallest stored version that covers it. */
+export function square(asset: Asset, size: Square): Promise<Uint8Array | null> {
+  const key = `${asset.hash}-${size}`
+  const pending = squares.get(key)
+  if (pending) return pending
+  const job = (async () => {
+    const path = squarePath(asset.hash, size)
+    const file = Bun.file(path)
+    if (await file.exists()) return new Uint8Array(await file.arrayBuffer())
+    let source = assetPath(asset.hash, "full")
+    for (const tier of TIERS) {
+      const h = Math.floor((asset.height * tier) / asset.width)
+      if (asset.width > tier && tier >= size && h >= size && existsSync(assetPath(asset.hash, tier))) {
+        source = assetPath(asset.hash, tier)
+        break
+      }
+    }
+    if (!existsSync(source)) return null
+    const out = await sharp(source).resize({ width: size, height: size, fit: "fill" }).webp({ quality: 85 }).toBuffer()
+    await Bun.write(path, out)
+    return new Uint8Array(out)
+  })().finally(() => squares.delete(key))
+  squares.set(key, job)
+  return job
+}
+
+/**
+ * Many square thumbnails in one response: a little-endian u32 count, one u32 byte length per
+ * hash (0 when it's missing), then the files back to back.
+ */
+export async function squareBatch(hashes: string[], size: Square): Promise<Uint8Array<ArrayBuffer>> {
+  const parts = await Promise.all(
+    hashes.map(async (hash) => {
+      const asset = /^[a-f0-9]{32}$/.test(hash) ? getAsset(hash) : null
+      return asset ? await square(asset, size).catch(() => null) : null
+    }),
+  )
+  const header = new Uint32Array(1 + parts.length)
+  header[0] = parts.length
+  let total = header.byteLength
+  parts.forEach((p, i) => {
+    header[i + 1] = p?.byteLength ?? 0
+    total += p?.byteLength ?? 0
+  })
+  const out = new Uint8Array(total)
+  out.set(new Uint8Array(header.buffer), 0)
+  let offset = header.byteLength
+  for (const p of parts) {
+    if (!p) continue
+    out.set(p, offset)
+    offset += p.byteLength
+  }
+  return out
+}
+
+/** Makes missing square thumbnails in the background, a few at a time. */
+export async function backfillSquares() {
+  const assets = db.query("select hash, width, height, mime, scale from assets").all() as Asset[]
+  let made = 0
+  const queue = assets.flatMap((asset) =>
+    SQUARES.filter((size) => !existsSync(squarePath(asset.hash, size))).map((size) => ({ asset, size })),
+  )
+  if (!queue.length) return
+  const worker = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      await square(job.asset, job.size).catch(() => null)
+      made++
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, worker))
+  console.log(`made ${made} square thumbnails`)
 }
 
 /**
