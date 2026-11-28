@@ -121,6 +121,7 @@ const server = Bun.serve<Conn>({
     }
   },
   websocket: {
+    perMessageDeflate: true,
     open(ws) {
       const { file } = ws.data
       const room = rooms.get(file) ?? new Set()

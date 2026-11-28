@@ -100,7 +100,10 @@ export function square(asset: Asset, size: Square): Promise<Uint8Array | null> {
 export async function squareBatch(hashes: string[], size: Square): Promise<Uint8Array<ArrayBuffer>> {
   const parts = await Promise.all(
     hashes.map(async (hash) => {
-      const asset = /^[a-f0-9]{32}$/.test(hash) ? getAsset(hash) : null
+      if (!/^[a-f0-9]{32}$/.test(hash)) return null
+      const file = Bun.file(squarePath(hash, size))
+      if (await file.exists()) return new Uint8Array(await file.arrayBuffer())
+      const asset = getAsset(hash)
       return asset ? await square(asset, size).catch(() => null) : null
     }),
   )

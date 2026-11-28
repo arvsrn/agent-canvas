@@ -345,18 +345,18 @@ function sectionImageIds(file: string, section: string): string[] {
   return (db.query("select id from images where file = ? and section = ? order by ord").all(file, section) as Row[]).map((r) => r.id)
 }
 
-function applyOrder(file: string, section: string, order: string[]) {
+function applyOrder(file: string, section: string, order: string[], quiet?: Set<string>) {
   const rows = db.query("select id, ord from images where file = ? and section = ?").all(file, section) as Row[]
   const current = new Map(rows.map((r) => [r.id as string, r.ord as number]))
   order.forEach((id, i) => {
     if (current.get(id) === i) return
     const image = getImage(file, id)
     if (!image) return
-    updateImageRow(file, { ...image, section, order: i, updatedAt: Date.now() })
+    updateImageRow(file, { ...image, section, order: i, updatedAt: Date.now() }, !quiet?.has(id))
   })
 }
 
-function updateImageRow(file: string, image: Image) {
+function updateImageRow(file: string, image: Image, broadcast = true) {
   db.query(
     `update images set id = ?, section = ?, ord = ?, x = ?, y = ?, title = ?, description = ?, tags = ?, source = ?,
      scale = ?, updated_at = ? where file = ? and id = ?`,
@@ -375,7 +375,7 @@ function updateImageRow(file: string, image: Image) {
     file,
     image.id,
   )
-  emit(file, { t: "image", image })
+  if (broadcast) emit(file, { t: "image", image })
 }
 
 export type ImageInput = {
@@ -448,7 +448,7 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
       )
       created.push(image)
     })
-    if (target.section) applyOrder(file, target.section, placeInSection(file, target.section, [...ids], target))
+    if (target.section) applyOrder(file, target.section, placeInSection(file, target.section, [...ids], target), ids)
   })
   tx()
   touch(file)

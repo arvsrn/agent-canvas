@@ -10,7 +10,7 @@ class DocState {
   file = $state<FileMeta | null>(null)
   files = $state<FileMeta[]>([])
   status = $state<Status>("connecting")
-  comments = $state<Comment[]>([])
+  comments = $state.raw<Comment[]>([])
   peers = $state<Peer[]>([])
   cursors = $state<Record<string, { x: number; y: number } | null>>({})
   /** Bumped on any section or image change. Sections and images are plain maps for the renderer. */
@@ -128,8 +128,8 @@ class DocState {
         break
       case "comment": {
         const i = this.comments.findIndex((c) => c.id === m.comment.id)
-        if (i >= 0) this.comments[i] = m.comment
-        else this.comments.push(m.comment)
+        if (i >= 0) this.comments = this.comments.with(i, m.comment)
+        else this.comments = [...this.comments, m.comment]
         break
       }
       case "comment.remove":
@@ -149,17 +149,19 @@ class DocState {
   createComment(anchor: Anchor, body: string) {
     const id = randomId("c")
     const now = Date.now()
-    this.comments.push({ id, anchor, body, author: { id: me.id, name: me.name }, status: "open", createdAt: now, updatedAt: now })
+    this.comments = [
+      ...this.comments,
+      { id, anchor, body, author: { id: me.id, name: me.name }, status: "open", createdAt: now, updatedAt: now },
+    ]
     this.send({ t: "comment.create", id, anchor, body })
     return id
   }
 
   editComment(id: string, body: string) {
-    const c = this.comments.find((c) => c.id === id)
-    if (c && c.body !== body.trim()) {
-      c.body = body.trim()
-      c.status = "open"
-      c.updatedAt = Date.now()
+    const trimmed = body.trim()
+    const i = this.comments.findIndex((c) => c.id === id)
+    if (i >= 0 && this.comments[i]!.body !== trimmed) {
+      this.comments = this.comments.with(i, { ...this.comments[i]!, body: trimmed, status: "open", updatedAt: Date.now() })
     }
     this.send({ t: "comment.update", id, body })
   }

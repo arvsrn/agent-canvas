@@ -40,13 +40,21 @@
   const LIGHT_LABELS: LabelPalette = { chip: "#ebebeb", chipText: "#1e1e1e", title: "#8a8a8a", accent: "#0d99ff" }
   const DARK_LABELS: LabelPalette = { chip: "#383838", chipText: "#f2f2f2", title: "#9a9a9a", accent: "#0c8ce9" }
 
-  function request() {
+  let dirtyGpu = true
+  let dirtyLabels = true
+  let dirtyQuery = true
+
+  function request(gpu = true, labels = true, query = gpu) {
+    if (gpu) dirtyGpu = true
+    if (labels) dirtyLabels = true
+    if (query) dirtyQuery = true
     if (!raf) raf = requestAnimationFrame(frame)
   }
 
   let scene: Scene | null = null
   let sceneVersion = -1
   let visible = new Int32Array(0)
+  let visibleCount = 0
   let labelCtx: CanvasRenderingContext2D | null = null
   let cssCamera = ""
 
@@ -56,6 +64,7 @@
       scene = new Scene(doc.layout, doc.images, doc.sections)
       sceneVersion = doc.version
       if (visible.length < scene.count) visible = new Int32Array(scene.count)
+      dirtyQuery = true
     }
     return scene
   }
@@ -63,30 +72,43 @@
   function frame() {
     raf = 0
     const start = performance.now()
+    const drawGpu = dirtyGpu
+    const drawLbl = dirtyLabels
+    const doQuery = dirtyQuery
+    dirtyGpu = false
+    dirtyLabels = false
+    dirtyQuery = false
+
     const s = currentScene()
     const camera = view.camera
     const dark = theme.dark
     const width = view.width
     const height = view.height
-    // One query for both layers, with room for titles that sit above images just off screen.
-    const margin = 40 / camera.scale
-    const x0 = -camera.x / camera.scale
-    const y0 = -camera.y / camera.scale
-    const count = s.query(x0 - margin, y0 - margin, x0 + width / camera.scale + margin, y0 + height / camera.scale + margin, visible)
-    const stats = renderer?.draw({ camera, dpr, width, height, palette: dark ? DARK : LIGHT, scene: s, visible, visibleCount: count })
-    labelCtx ??= labelCanvas.getContext("2d")
-    if (labelCtx) {
-      drawLabels(labelCtx, {
-        camera,
-        dpr,
-        width,
-        height,
-        palette: dark ? DARK_LABELS : LIGHT_LABELS,
-        scene: s,
-        visible,
-        visibleCount: count,
-        hover: ui.hoverImage ? (s.indexOf(ui.hoverImage) ?? -1) : -1,
-      })
+    if (doQuery) {
+      // One query for both layers, with room for titles that sit above images just off screen.
+      const margin = 40 / camera.scale
+      const x0 = -camera.x / camera.scale
+      const y0 = -camera.y / camera.scale
+      visibleCount = s.query(x0 - margin, y0 - margin, x0 + width / camera.scale + margin, y0 + height / camera.scale + margin, visible)
+    }
+    const stats = drawGpu
+      ? renderer?.draw({ camera, dpr, width, height, palette: dark ? DARK : LIGHT, scene: s, visible, visibleCount })
+      : renderer?.stats
+    if (drawLbl) {
+      labelCtx ??= labelCanvas.getContext("2d")
+      if (labelCtx) {
+        drawLabels(labelCtx, {
+          camera,
+          dpr,
+          width,
+          height,
+          palette: dark ? DARK_LABELS : LIGHT_LABELS,
+          scene: s,
+          visible,
+          visibleCount,
+          hover: ui.hoverImage ? (s.indexOf(ui.hoverImage) ?? -1) : -1,
+        })
+      }
     }
     // DOM overlays (comments, cursors) place themselves from these, so panning touches no Svelte state.
     const css = `${camera.x}|${camera.y}|${camera.scale}`
@@ -100,21 +122,36 @@
   }
 
   $effect(() => {
-    // Redraw whenever anything the frame reads changes.
+    // Redraw both layers when the view, document or theme changes.
     void view.camera
     void view.width
     void view.height
     void doc.version
     void theme.dark
-    void ui.hoverImage
     void dpr
-    request()
+    request(true, true, true)
+  })
+
+  $effect(() => {
+    // Hover outline lives on the 2D label layer only, so don't re-run WebGPU.
+    void ui.hoverImage
+    request(false, true, false)
+  })
+
+  let lastFile: string | null = null
+  $effect(() => {
+    const file = doc.fileId
+    if (lastFile && file !== lastFile) renderer?.reset()
+    lastFile = file
   })
 
   // Keep drawing every frame while the HUD's continuous mode is on, to measure.
   $effect(() => {
     if (!perf.continuous) return
     let id = requestAnimationFrame(function loop() {
+      dirtyGpu = true
+      dirtyLabels = true
+      dirtyQuery = true
       frame()
       id = requestAnimationFrame(loop)
     })
@@ -353,8 +390,8 @@
       if (typeof r === "string") error = r
       else {
         renderer = r
-        r.onChange = request
-        request()
+        r.onChange = () => request(true, false, false)
+        request(true, true, true)
       }
     })
     const dprQuery = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)

@@ -135,8 +135,8 @@ struct VOut {
   let p0 = round(rect.xy * view.scale + view.offset);
   let p1 = max(round((rect.xy + rect.zw) * view.scale + view.offset), p0 + vec2f(1.0));
   let px = p1 - p0;
-  let texels = slot.w;
-  let lod = clamp(log2(max(texels / px.x, texels / px.y)), 0.0, log2(texels));
+  let texels = abs(slot.w);
+  let lod = select(0.0, clamp(log2(max(texels / px.x, texels / px.y)), 0.0, log2(texels)), slot.w > 0.0);
   let inset = 0.5 * exp2(ceil(lod)) * slot.z / texels;
   var out: VOut;
   out.pos = toClip(mix(p0, p1, c));
@@ -216,18 +216,18 @@ const BLEND: GPUBlendState = {
 
 const RECT_FLOATS = 14
 const ATLAS_FLOATS = 8
-const PAGE = 4096
+const PAGE = 2048
 /**
  * Atlas levels: on-screen sizes (device pixels, longest side) up to `max` draw from `slot`-sized
  * squares. Bigger images get their own texture. Pages are made as needed, up to `pages`.
  */
 const LEVELS = [
-  { slot: 32, max: 40, pages: 4 },
-  { slot: 128, max: 160, pages: 3 },
-  { slot: 512, max: 640, pages: 2 },
+  { slot: 32, max: 40, pages: 4, mip: false },
+  { slot: 128, max: 160, pages: 4, mip: true },
+  { slot: 512, max: 640, pages: 3, mip: true },
 ] as const
 const DEDICATED = LEVELS.length
-const DEDICATED_BUDGET = 384 * 1024 * 1024
+const DEDICATED_BUDGET = 192 * 1024 * 1024
 const BATCH = [96, 32, 8]
 const MAX_BATCHES = 6
 const MAX_DEDICATED_LOADS = 4
@@ -255,17 +255,27 @@ class Atlas {
   constructor(
     readonly slot: number,
     readonly maxPages: number,
+    mip: boolean,
     readonly makePage: (levels: number) => Page,
   ) {
     this.perRow = PAGE / slot
     this.perPage = this.perRow * this.perRow
-    this.levels = Math.log2(slot) + 1
+    this.levels = mip ? Math.log2(slot) + 1 : 1
     this.owner = new Int32Array(this.perPage * maxPages).fill(-1)
     this.used = new Uint32Array(this.perPage * maxPages)
   }
 
   get bytes() {
-    return this.pages.length * PAGE * PAGE * 4 * (4 / 3)
+    return this.pages.length * PAGE * PAGE * 4 * (this.levels > 1 ? 4 / 3 : 1)
+  }
+
+  clear() {
+    for (const p of this.pages) p.texture.destroy()
+    this.pages.length = 0
+    this.owner.fill(-1)
+    this.used.fill(0)
+    this.free.length = 0
+    this.fullUntil = 0
   }
 
   /** A free slot, making a page or evicting the least recently drawn slots if needed. -1 when everything is on screen. */
@@ -331,6 +341,10 @@ export class Renderer {
   /** Per asset bit flags, one bit per level plus one for the dedicated texture. */
   #loading = new Uint8Array(0)
   #failed = new Uint8Array(0)
+  #hasFailed = false
+  #failedClearAt = 0
+  #lastPlaceholder: RGBA | null = null
+  #epoch = 0
   #batches = 0
   #dedicatedLoads = 0
   #retryAt = 0
@@ -443,7 +457,7 @@ export class Renderer {
     this.#nearest = device.createSampler({ magFilter: "nearest", minFilter: "linear", mipmapFilter: "linear" })
     this.#linear = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
 
-    this.#atlases = LEVELS.map((l) => new Atlas(l.slot, l.pages, (levels) => this.#makePage(levels)))
+    this.#atlases = LEVELS.map((l) => new Atlas(l.slot, l.pages, l.mip, (levels) => this.#makePage(levels)))
   }
 
   #makePage(levels: number): Page {
@@ -508,7 +522,14 @@ export class Renderer {
     vd[6] = grid
     vd.set(palette.grid, 8)
     device.queue.writeBuffer(this.#view, 0, vd)
-    device.queue.writeBuffer(this.#flat, 0, new Float32Array(palette.placeholder))
+    if (palette.placeholder !== this.#lastPlaceholder) {
+      this.#lastPlaceholder = palette.placeholder
+      device.queue.writeBuffer(this.#flat, 0, new Float32Array(palette.placeholder))
+    }
+    if (this.#hasFailed && performance.now() > this.#failedClearAt) {
+      this.#failed.fill(0)
+      this.#hasFailed = false
+    }
 
     // Sections.
     const vx0 = -camera.x / camera.scale
@@ -678,7 +699,7 @@ export class Renderer {
       ad[a + 4] = at.x / PAGE
       ad[a + 5] = at.y / PAGE
       ad[a + 6] = atlas.slot / PAGE
-      ad[a + 7] = atlas.slot
+      ad[a + 7] = atlas.levels > 1 ? atlas.slot : -atlas.slot
     }
 
     this.#rectBuffer = this.#upload(this.#rectBuffer, rects, rectCount * RECT_FLOATS)
@@ -824,6 +845,7 @@ export class Renderer {
 
   async #loadBatch(level: number, assets: number[]) {
     this.#batches++
+    const epoch = this.#epoch
     const atlas = this.#atlases[level]!
     const bit = 1 << level
     try {
@@ -841,21 +863,19 @@ export class Renderer {
           return createImageBitmap(new Blob([new Uint8Array(buf, start, length)]), {
             premultiplyAlpha: "premultiply",
             colorSpaceConversion: "none",
-            resizeWidth: atlas.slot,
-            resizeHeight: atlas.slot,
-            resizeQuality: "medium",
           }).catch(() => null)
         }),
       )
-      if (this.lost) {
+      if (this.lost || epoch !== this.#epoch) {
         for (const b of bitmaps) b?.close()
         return
       }
       const placed: number[] = []
       bitmaps.forEach((bitmap, i) => {
         const asset = assets[i]!
-        if (!bitmap) {
-          this.#failed[asset]! |= bit
+        if (!bitmap || bitmap.width !== atlas.slot || bitmap.height !== atlas.slot) {
+          bitmap?.close()
+          this.#markFailed(asset, bit)
           return
         }
         if (this.#slots[level]![asset]! < 0) {
@@ -876,12 +896,12 @@ export class Renderer {
         }
         bitmap.close()
       })
-      if (placed.length) this.#mipSlots(atlas, placed)
+      if (placed.length && atlas.levels > 1) this.#mipSlots(atlas, placed)
     } catch (error) {
       console.warn("Could not load thumbnails", error)
       this.#retryAt = performance.now() + 1000
     } finally {
-      for (const a of assets) this.#loading[a]! &= ~bit
+      if (epoch === this.#epoch) for (const a of assets) this.#loading[a]! &= ~bit
       this.#batches--
       this.onChange()
     }
@@ -921,6 +941,7 @@ export class Renderer {
 
   async #loadDedicated(asset: number, tier: number) {
     this.#dedicatedLoads++
+    const epoch = this.#epoch
     const bit = 1 << DEDICATED
     try {
       const res = await fetch(`/assets/${assetHashes[asset]}?w=${tier}`)
@@ -938,7 +959,10 @@ export class Renderer {
         bitmap.close()
         bitmap = resized
       }
-      if (this.lost) return
+      if (this.lost || epoch !== this.#epoch) {
+        bitmap.close()
+        return
+      }
       const entry = this.#texture(bitmap, tier)
       bitmap.close()
       const old = this.#dedicated[asset]
@@ -955,11 +979,19 @@ export class Renderer {
       this.#dedicatedBytes += entry.bytes
     } catch (error) {
       console.warn("Could not load image", assetHashes[asset], error)
-      this.#failed[asset]! |= bit
+      if (epoch === this.#epoch) this.#markFailed(asset, bit)
     } finally {
-      this.#loading[asset]! &= ~bit
+      if (epoch === this.#epoch) this.#loading[asset]! &= ~bit
       this.#dedicatedLoads--
       this.onChange()
+    }
+  }
+
+  #markFailed(asset: number, bit: number) {
+    this.#failed[asset]! |= bit
+    if (!this.#hasFailed) {
+      this.#hasFailed = true
+      this.#failedClearAt = performance.now() + 15000
     }
   }
 
@@ -1023,9 +1055,21 @@ export class Renderer {
     return this.#batches + this.#dedicatedLoads > 0
   }
 
-  destroy() {
+  /** Release all cached textures and atlas pages (e.g. when switching files). */
+  reset() {
+    this.#epoch++
     for (const d of this.#dedicated) d?.texture.destroy()
-    for (const a of this.#atlases) for (const p of a.pages) p.texture.destroy()
+    this.#dedicated.length = 0
+    this.#dedicatedBytes = 0
+    for (const a of this.#atlases) a.clear()
+    for (const s of this.#slots) s.fill(-1)
+    this.#loading.fill(0)
+    this.#failed.fill(0)
+    this.#hasFailed = false
+  }
+
+  destroy() {
+    this.reset()
     this.#device.destroy()
   }
 }
