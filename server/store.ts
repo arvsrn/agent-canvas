@@ -174,17 +174,17 @@ function checkId(id: string) {
   }
 }
 
-/** Images and sections share one set of ids per file. */
-function takenMessage(file: string, id: string) {
-  const what = db.query("select 1 from sections where file = ? and id = ?").get(file, id) ? "a section" : "an image"
-  return `Id "${id}" is already used by ${what} in this file (images and sections share ids). Pick another, e.g. "${uniqueId(id, (c) => idTaken(file, c), "image")}".`
+/** Sections and images have their own ids: a section and an image may share one. */
+function sectionTaken(file: string, id: string) {
+  return !!db.query("select 1 from sections where file = ? and id = ?").get(file, id)
 }
 
-function idTaken(file: string, id: string) {
-  return !!(
-    db.query("select 1 from sections where file = ? and id = ?").get(file, id) ||
-    db.query("select 1 from images where file = ? and id = ?").get(file, id)
-  )
+function imageTaken(file: string, id: string) {
+  return !!db.query("select 1 from images where file = ? and id = ?").get(file, id)
+}
+
+function takenMessage(kind: "section" | "image", id: string, free: string) {
+  return `There is already ${kind === "section" ? "a section" : "an image"} "${id}" in this file. Pick another id, e.g. "${free}".`
 }
 
 // ---------- sections ----------
@@ -268,9 +268,9 @@ export function upsertSection(file: string, input: SectionInput): Section {
   }
 
   if (!input.title) throw new UserError("A new section needs a title.")
-  const id = input.id ?? uniqueId(input.title, (id) => idTaken(file, id), "section")
+  const id = input.id ?? uniqueId(input.title, (id) => sectionTaken(file, id), "section")
   checkId(id)
-  if (idTaken(file, id)) throw new UserError(takenMessage(file, id))
+  if (sectionTaken(file, id)) throw new UserError(takenMessage("section", id, uniqueId(id, (c) => sectionTaken(file, c))))
 
   if (place === undefined && input.x === undefined && input.y === undefined) {
     const last = listSections(file).at(-1)
@@ -455,10 +455,10 @@ export function addImages(file: string, inputs: ImageInput[], target: { section?
   const created: Image[] = []
   const ids = new Set<string>()
   for (const input of inputs) {
-    const id = input.id ?? uniqueId(input.title, (id) => idTaken(file, id) || ids.has(id), "image")
+    const id = input.id ?? uniqueId(input.title, (id) => imageTaken(file, id) || ids.has(id), "image")
     checkId(id)
     if (ids.has(id)) throw new UserError(`Id "${id}" is given to two images in this call.`)
-    if (idTaken(file, id)) throw new UserError(takenMessage(file, id))
+    if (imageTaken(file, id)) throw new UserError(takenMessage("image", id, uniqueId(id, (c) => imageTaken(file, c) || ids.has(c))))
     if (!target.section && (input.x === undefined || input.y === undefined)) {
       throw new UserError(`"${id}" has no section, so it needs x and y.`)
     }
@@ -532,7 +532,7 @@ export function updateImages(file: string, patches: ImagePatch[]): Image[] {
     const image = requireImage(file, patch.id)
     if (patch.newId && patch.newId !== image.id) {
       checkId(patch.newId)
-      if (idTaken(file, patch.newId)) throw new UserError(takenMessage(file, patch.newId))
+      if (imageTaken(file, patch.newId)) throw new UserError(takenMessage("image", patch.newId, uniqueId(patch.newId, (c) => imageTaken(file, c))))
       db.query("update images set id = ? where file = ? and id = ?").run(patch.newId, file, image.id)
       retargetComments(file, image.id, patch.newId)
       emit(file, { t: "image.remove", id: image.id })

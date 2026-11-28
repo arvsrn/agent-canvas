@@ -99,3 +99,16 @@ describe("moving a section out of a stack", () => {
     expect(place("d")).toMatchObject({ to: "a", side: "below" })
   })
 })
+
+describe("ids", () => {
+  test("a section and an image can share an id, but two images can't", () => {
+    store.createFile({ id: "ids", name: "Ids" })
+    store.upsertSection("ids", { id: "overview-light", title: "Overview, light mode" })
+    store.addImages("ids", [{ id: "overview-light", title: "Overview", asset: fakeAsset(9) }], { section: "overview-light" })
+    expect(store.getImage("ids", "overview-light")?.section).toBe("overview-light")
+    expect(() => store.addImages("ids", [{ id: "overview-light", title: "Again", asset: fakeAsset(9) }], { section: "overview-light" })).toThrow(
+      'already an image "overview-light"',
+    )
+    expect(() => store.upsertSection("ids", { id: "x", title: "X" })).not.toThrow()
+  })
+})

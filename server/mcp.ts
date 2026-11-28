@@ -55,6 +55,9 @@ const png = (buf: Buffer): Content => ({ type: "image", data: buf.toString("base
 export const fileUrl = (file: string, focus?: string) =>
   `${PUBLIC_URL}/f/${encodeURIComponent(file)}${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`
 
+/** ?focus= picks an image before a section, so a section sharing an image's id links to the whole file. */
+const sectionUrl = (file: string, id: string) => (store.getImage(file, id) ? fileUrl(file) : fileUrl(file, id))
+
 function ago(ts: number) {
   const s = Math.round((Date.now() - ts) / 1000)
   if (s < 60) return `${s}s ago`
@@ -397,7 +400,7 @@ function createServer() {
       const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
       const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
       const warning = scaleNotes(file, added, explicit)
-      const url = fileUrl(file, section ?? added[0]?.id)
+      const url = section ? sectionUrl(file, section) : fileUrl(file, added[0]?.id)
       return both(
         `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warning ? `\n${warning}` : ""}${size}\n${url}`,
         {
@@ -468,7 +471,7 @@ function createServer() {
         return `  ${s}: ${list.length ? list.join(", ") : "(empty)"}`
       }
       const lines = [section ? order(section) : `  loose at ${x},${y}: ${ids.join(", ")}`, ...[...from].map(order)]
-      return text(`Moved ${ids.length}. New order:\n${lines.join("\n")}\n${fileUrl(file, section ?? ids[0])}`)
+      return text(`Moved ${ids.length}. New order:\n${lines.join("\n")}\n${section ? sectionUrl(file, section) : fileUrl(file, ids[0])}`)
     },
   )
 
@@ -505,8 +508,8 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       const section = store.upsertSection(file, input)
       const r = store.docLayout(file).sections.get(section.id)!
       return both(
-        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${fileUrl(file, section.id)}`,
-        { id: section.id, created: !existed, bounds: rectData(r), url: fileUrl(file, section.id) },
+        `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${sectionUrl(file, section.id)}`,
+        { id: section.id, created: !existed, bounds: rectData(r), url: sectionUrl(file, section.id) },
       )
     },
     false,
