@@ -46,7 +46,18 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
   const pad = Math.max(24, Math.min(area.w, area.h) * 0.04)
   const view = { x: area.x - pad, y: area.y - pad, w: area.w + pad * 2, h: area.h + pad * 2 }
   const want = Math.min(opts.width ?? 1600, MAX_SIDE)
-  const scale = Math.min(want / view.w, MAX_SIDE / view.h, 2)
+  const fit = () => Math.min(want / view.w, MAX_SIDE / view.h, 2)
+  // Like the app: section titles sit in the section's top padding when it has room for them and
+  // the image captions below, otherwise just above the section (so the view grows to show them).
+  const chipSize = (scale: number) => Math.max(12, Math.min(22, SECTION_PAD_TOP * scale * 0.3))
+  const chipInside = (scale: number) => SECTION_PAD_TOP * scale >= chipSize(scale) * 2 + 20
+  let scale = fit()
+  if (!chipInside(scale)) {
+    const room = (chipSize(scale) + 14) / scale
+    view.y -= room
+    view.h += room
+    scale = fit()
+  }
   const W = Math.max(1, Math.round(view.w * scale))
   const H = Math.max(1, Math.round(view.h * scale))
   const sx = (x: number) => (x - view.x) * scale
@@ -58,9 +69,11 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     const r = lay.sections.get(s.id)!
     if (!intersects(r, view)) continue
     under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" rx="6" fill="${SECTION_FILL}" stroke="${SECTION_STROKE}"/>`)
-    const size = Math.max(11, Math.min(22, SECTION_PAD_TOP * scale * 0.3))
-    const label = esc(truncate(`${s.title}  [${s.id}]`, r.w * scale - 24, size))
-    over.push(`<text x="${sx(r.x) + 12}" y="${sy(r.y) + size + 8}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
+    const size = chipSize(scale)
+    const inside = chipInside(scale)
+    const label = esc(truncate(`${s.title}  [${s.id}]`, Math.max(r.w * scale - (inside ? 24 : 0), 160), size))
+    const ty = inside ? sy(r.y) + size + 8 : sy(r.y) - 8
+    over.push(`<text x="${sx(r.x) + (inside ? 12 : 0)}" y="${ty}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
   }
 
   const layers: OverlayOptions[] = []
@@ -71,7 +84,9 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     const tile = await imageTile(image, r, view, scale)
     if (tile) layers.push(tile)
     under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" fill="#e8e8e8"/>`)
-    const size = Math.max(10, Math.min(18, 12 * scale * 1.6))
+    // Captions use the label space and the row gap above the image, like the app, and hide when too small to read.
+    const size = Math.min(16, (LABEL_SPACE + 40) * scale * 0.7)
+    if (size < 8) continue
     const label = esc(truncate(`${image.title}  [${id}]`, Math.max(r.w * scale, 80), size))
     over.push(`<text x="${sx(r.x)}" y="${sy(r.y) - 6}" font-size="${size}" fill="#555">${label}</text>`)
   }

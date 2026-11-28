@@ -85,6 +85,25 @@ function describeComment(c: Comment, images: Map<string, Image>) {
   return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${where}\n  "${c.body}"`
 }
 
+/**
+ * Screenshots often arrive without the DPI that says they're 2x, and then show at twice the size
+ * of their neighbours. Point it out so the agent can pass scale.
+ */
+function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
+  const unsure = added.filter((i) => i.scale === 1 && !explicit.has(i.id))
+  if (!unsure.length) return ""
+  const others = store.listImages(file).filter((i) => i.scale !== 1 && (!added[0]?.section || i.section === added[0].section))
+  const mismatched = unsure.filter((i) => others.some((o) => o.width === i.width && o.height === i.height))
+  if (mismatched.length) {
+    return `\nCheck the scale: ${mismatched.map((i) => i.id).join(", ")} ${mismatched.length === 1 ? "is" : "are"} shown at 1x, but other images here with the same pixel size are @${others[0]!.scale}x, so ${mismatched.length === 1 ? "it looks" : "they look"} twice as big. If they come from the same display, set scale with update_images.`
+  }
+  const big = unsure.filter((i) => i.width >= 1800)
+  if (big.length) {
+    return `\n${big.map((i) => i.id).join(", ")}: no pixel density recorded, shown at 1x (one pixel per canvas unit). If ${big.length === 1 ? "it is a retina screenshot" : "these are retina screenshots"}, set scale: 2 with update_images.`
+  }
+  return ""
+}
+
 async function loadSource(source: { path?: string; url?: string; data?: string }) {
   if (source.path) {
     const path = source.path.replace(/^~(?=\/|$)/, homedir())
@@ -296,7 +315,8 @@ function createServer() {
         inputs.push({ ...image, asset })
       }
       const added = store.addImages(file, inputs, { section, index, after, before })
-      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}\n${fileUrl(file, section ?? added[0]?.id)}`)
+      const explicit = new Set(added.filter((_, i) => images[i]?.scale !== undefined).map((i) => i.id))
+      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${scaleNotes(file, added, explicit)}\n${fileUrl(file, section ?? added[0]?.id)}`)
     },
   )
 

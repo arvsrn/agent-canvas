@@ -179,8 +179,23 @@ export function getSection(file: string, id: string): Section | null {
 
 export function requireSection(file: string, id: string): Section {
   const section = getSection(file, id)
-  if (!section) throw new UserError(`No section "${id}" in file "${file}".`)
+  if (!section) {
+    const ids = listSections(file).map((s) => s.id)
+    const known = ids.length ? `Sections: ${ids.join(", ")}.` : "It has no sections yet."
+    throw new UserError(`No section "${id}" in file "${file}". ${known} Create one with upsert_section first.`)
+  }
   return section
+}
+
+/** Ids that look like `id`, for "did you mean" hints. */
+function similar(id: string, ids: string[], max = 5) {
+  const words = id.split(/[-_.]/).filter(Boolean)
+  return ids
+    .map((other) => ({ other, score: words.filter((w) => other.includes(w)).length + (other.includes(id) || id.includes(other) ? 2 : 0) }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, max)
+    .map((c) => c.other)
 }
 
 export type SectionInput = {
@@ -317,7 +332,11 @@ export function getImage(file: string, id: string): Image | null {
 
 export function requireImage(file: string, id: string): Image {
   const image = getImage(file, id)
-  if (!image) throw new UserError(`No image "${id}" in file "${file}".`)
+  if (!image) {
+    const close = similar(id, listImages(file).map((i) => i.id))
+    const hint = close.length ? ` Did you mean ${close.join(", ")}?` : " Call overview to see the ids."
+    throw new UserError(`No image "${id}" in file "${file}".${hint}`)
+  }
   return image
 }
 
