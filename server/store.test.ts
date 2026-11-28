@@ -1,16 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, test } from "bun:test"
 import type { ServerMessage } from "../shared/types"
-
-const dir = mkdtempSync(join(tmpdir(), "agent-canvas-test-"))
-process.env.AGENT_CANVAS_DATA = dir
-const store = await import("./store")
-
-afterAll(() => {
-  rmSync(dir, { recursive: true, force: true })
-})
+import * as store from "./store"
 
 const fakeAsset = (n: number) => ({ hash: String(n).padStart(32, "a"), width: 800, height: 600, scale: 2 })
 

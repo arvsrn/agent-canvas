@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { homedir } from "node:os"
 import { z } from "zod"
-import { LABEL_SPACE } from "../shared/layout"
+import { imageSize, LABEL_SPACE } from "../shared/layout"
 import type { Comment, Image } from "../shared/types"
 import { assetPath, getAsset, ingest } from "./assets"
 import { db } from "./db"
@@ -43,7 +43,7 @@ type Result = { content: Content[]; isError?: boolean; structuredContent?: Recor
 
 const text = (t: string): Result => ({ content: [{ type: "text", text: t }] })
 /** Prose for models reading the result, plus the same facts as JSON for agents scripting the calls. */
-const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: data })
+const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: { summary: t, ...data } })
 
 const warningsOut = z.array(z.string()).describe("Things to check, e.g. scale mismatches")
 const imageOut = z.object({ id: z.string(), title: z.string(), section: z.string().nullable(), width: z.number(), height: z.number(), scale: z.number(), url: z.string() })
@@ -143,6 +143,29 @@ function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
   return ""
 }
 
+/**
+ * A full window dropped into a row of toasts makes its whole column that wide. Say so when an image
+ * is far wider than the rest of its section.
+ */
+function widthNotes(file: string, section: string, ids: string[]) {
+  const images = store.listImages(file).filter((i) => i.section === section)
+  const notes: string[] = []
+  for (const id of ids) {
+    const image = images.find((i) => i.id === id)
+    if (!image) continue
+    const others = images.filter((i) => !ids.includes(i.id)).map((i) => imageSize(i).w).sort((a, b) => a - b)
+    if (others.length < 2) continue
+    const median = others[Math.floor(others.length / 2)]!
+    const w = imageSize(image).w
+    if (w > median * 3) {
+      notes.push(
+        `${id} is ${Math.round(w / median)}× wider than the rest of section ${section} (${Math.round(w)} vs about ${Math.round(median)} units), so its column is that wide and its neighbours sit in empty space. Give it a section of its own, or a higher scale to show it smaller.`,
+      )
+    }
+  }
+  return notes
+}
+
 async function loadSource(source: { path?: string; url?: string; data?: string }) {
   if (source.path) {
     const path = source.path.replace(/^~(?=\/|$)/, homedir())
@@ -210,6 +233,37 @@ function overview(file: string) {
   return lines.join("\n").trimEnd()
 }
 
+function overviewData(file: string) {
+  const meta = store.requireFile(file)
+  const sections = store.listSections(file)
+  const images = store.listImages(file)
+  const comments = store.listComments(file)
+  const lay = store.docLayout(file)
+  const counts = { open: 0, read: 0, addressed: 0 }
+  const unaddressed = new Map<string, number>()
+  for (const c of comments) {
+    counts[c.status]++
+    if (c.anchor.image && c.status !== "addressed") unaddressed.set(c.anchor.image, (unaddressed.get(c.anchor.image) ?? 0) + 1)
+  }
+  const entry = (i: Image) => {
+    const { section: _, ...rest } = imageData(file, i)
+    return { ...rest, unaddressedComments: unaddressed.get(i.id) ?? 0 }
+  }
+  return {
+    file: { id: meta.id, name: meta.name, url: fileUrl(file) },
+    comments: counts,
+    sections: sections.map((s) => ({
+      id: s.id,
+      title: s.title,
+      columns: s.columns,
+      place: s.place,
+      bounds: rectData(lay.sections.get(s.id)!),
+      images: images.filter((i) => i.section === s.id).sort((a, b) => a.order - b.order).map(entry),
+    })),
+    loose: images.filter((i) => !i.section || !sections.some((s) => s.id === i.section)).map((i) => ({ ...entry(i), x: i.x, y: i.y })),
+  }
+}
+
 function log(tool: string, args: unknown, ok: boolean, result: string, ms: number) {
   const clean = JSON.stringify(args, (key, value) =>
     key === "data" && typeof value === "string" ? `<${value.length} chars>` : value,
@@ -235,7 +289,9 @@ function createServer() {
     readOnly = false,
     outputSchema?: z.ZodRawShape,
   ) => {
-    server.registerTool(name, { description, inputSchema: schema, outputSchema, annotations: { readOnlyHint: readOnly } }, (async (args: any) => {
+    // Some clients (OpenCode's Code Mode) show only the structured result, so it always carries the prose too.
+    const output = outputSchema && { summary: z.string().describe("The whole result in words, including warnings"), ...outputSchema }
+    server.registerTool(name, { description, inputSchema: schema, outputSchema: output, annotations: { readOnlyHint: readOnly } }, (async (args: any) => {
       const start = performance.now()
       try {
         const result = await run(args)
@@ -303,8 +359,23 @@ function createServer() {
     "overview",
     "Text outline of a file: sections in order with their images (id, title, size, tags), placement and comment counts. Cheap; call it first.",
     { file: fileArg },
-    ({ file }) => text(overview(file)),
+    ({ file }) => both(overview(file), overviewData(file)),
     true,
+    {
+      file: z.object({ id: z.string(), name: z.string(), url: z.string() }),
+      comments: z.object({ open: z.number(), read: z.number(), addressed: z.number() }),
+      sections: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          columns: z.number(),
+          place: z.object({ to: z.string(), side: z.string(), gap: z.number() }).nullable(),
+          bounds: rectOut,
+          images: z.array(imageOut.omit({ section: true }).extend({ unaddressedComments: z.number() })),
+        }),
+      ),
+      loose: z.array(imageOut.omit({ section: true }).extend({ x: z.number(), y: z.number(), unaddressedComments: z.number() })),
+    },
   )
 
   tool(
@@ -321,9 +392,14 @@ function createServer() {
     async ({ file, section, images, rect, width, comments }) => {
       const out = await renderView(file, { section, images, rect }, { width, comments })
       const legend = out.legend.length ? `\nComments shown:\n${out.legend.join("\n")}` : ""
-      return { content: [png(out.png), { type: "text", text: `${out.width}×${out.height}${legend}` }] }
+      const summary = `${out.width}×${out.height}${legend}`
+      return {
+        content: [png(out.png), { type: "text", text: summary }],
+        structuredContent: { summary, width: out.width, height: out.height, comments: out.legend },
+      }
     },
     true,
+    { width: z.number(), height: z.number(), comments: z.array(z.string()).describe("The numbered comment markers drawn on the image") },
   )
 
   tool(
@@ -399,14 +475,14 @@ function createServer() {
       const r = section ? store.docLayout(file).sections.get(section) : undefined
       const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
       const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
-      const warning = scaleNotes(file, added, explicit)
+      const warnings = [scaleNotes(file, added, explicit), ...(section ? widthNotes(file, section, added.map((i) => i.id)) : [])].filter(Boolean)
       const url = section ? sectionUrl(file, section) : fileUrl(file, added[0]?.id)
       return both(
-        `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warning ? `\n${warning}` : ""}${size}\n${url}`,
+        `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warnings.map((w) => `\n${w}`).join("")}${size}\n${url}`,
         {
           added: added.map((i) => imageData(file, i)),
           skipped: skipped.map((s) => s.trim()),
-          warnings: warning ? [warning] : [],
+          warnings,
           section: section && r ? { id: section, bounds: rectData(r) } : null,
           url,
         },
@@ -466,13 +542,22 @@ function createServer() {
       } else store.moveImages(file, ids, { section, index, after, before })
       // Only the sections that changed, in their new order; overview has the rest.
       const images = store.listImages(file)
-      const order = (s: string) => {
-        const list = images.filter((i) => i.section === s).sort((a, b) => a.order - b.order).map((i) => i.id)
-        return `  ${s}: ${list.length ? list.join(", ") : "(empty)"}`
-      }
-      const lines = [section ? order(section) : `  loose at ${x},${y}: ${ids.join(", ")}`, ...[...from].map(order)]
-      return text(`Moved ${ids.length}. New order:\n${lines.join("\n")}\n${section ? sectionUrl(file, section) : fileUrl(file, ids[0])}`)
+      const ordered = (s: string) => images.filter((i) => i.section === s).sort((a, b) => a.order - b.order).map((i) => i.id)
+      const changed = [...(section ? [section] : []), ...from]
+      const lines = [
+        ...(section ? [] : [`  loose at ${x},${y}: ${ids.join(", ")}`]),
+        ...changed.map((s) => `  ${s}: ${ordered(s).join(", ") || "(empty)"}`),
+      ]
+      const warnings = section ? widthNotes(file, section, ids) : []
+      const url = section ? sectionUrl(file, section) : fileUrl(file, ids[0])
+      return both(`Moved ${ids.length}. New order:\n${lines.join("\n")}${warnings.map((w) => `\n${w}`).join("")}\n${url}`, {
+        sections: changed.map((s) => ({ id: s, images: ordered(s) })),
+        warnings,
+        url,
+      })
     },
+    false,
+    { sections: z.array(z.object({ id: z.string(), images: z.array(z.string()).describe("Image ids in their new order") })), warnings: warningsOut, url: z.string() },
   )
 
   tool(
