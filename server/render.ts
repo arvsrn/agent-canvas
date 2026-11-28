@@ -13,7 +13,7 @@ const MAX_SIDE = 1800
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function truncate(text: string, px: number, size: number) {
-  const max = Math.max(1, Math.floor(px / (size * 0.56)))
+  const max = Math.max(1, Math.floor(px / (size * 0.5)))
   return text.length > max ? text.slice(0, Math.max(1, max - 1)) + "…" : text
 }
 
@@ -82,12 +82,16 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     if (!intersects(r, view)) continue
     const image = images.get(id)!
     const tile = await imageTile(image, r, view, scale)
+    // A grey box only stands in for images that can't be drawn; behind real ones it shows through transparent corners.
     if (tile) layers.push(tile)
-    under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" fill="#e8e8e8"/>`)
+    else under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" fill="#e8e8e8"/>`)
     // Captions use the label space and the row gap above the image, like the app, and hide when too small to read.
     const size = Math.min(16, (LABEL_SPACE + 40) * scale * 0.7)
     if (size < 8) continue
-    const label = esc(truncate(`${image.title}  [${id}]`, Math.max(r.w * scale, 80), size))
+    // The id helps when there's room; otherwise the title matters more.
+    const full = `${image.title}  [${id}]`
+    const room = Math.max(r.w * scale, 80)
+    const label = esc(truncate(full, room, size) === full ? full : truncate(image.title, room, size))
     over.push(`<text x="${sx(r.x)}" y="${sy(r.y) - 6}" font-size="${size}" fill="#555">${label}</text>`)
   }
 

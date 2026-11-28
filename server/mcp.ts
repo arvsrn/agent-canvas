@@ -101,6 +101,10 @@ function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
   if (mismatched.length) {
     return `\nCheck the scale: ${mismatched.map((i) => i.id).join(", ")} ${mismatched.length === 1 ? "is" : "are"} shown at 1x, but other images here with the same pixel size are @${others[0]!.scale}x, so ${mismatched.length === 1 ? "it looks" : "they look"} twice as big. If they come from the same display, set scale with update_images.`
   }
+  const huge = unsure.filter((i) => i.width >= 6000 || i.height >= 6000)
+  if (huge.length) {
+    return `\n${huge.map((i) => `${i.id} (${i.width}×${i.height})`).join(", ")}: shown at real size, one pixel per canvas unit, so ${huge.length === 1 ? "it dwarfs" : "they dwarf"} normal screenshots. To show ${huge.length === 1 ? "it" : "them"} smaller, set a higher scale with update_images (scale 4 shows a quarter as wide) or give ${huge.length === 1 ? "it" : "them"} a section of ${huge.length === 1 ? "its" : "their"} own.`
+  }
   const big = unsure.filter((i) => i.width >= 1800)
   if (big.length) {
     return `\n${big.map((i) => i.id).join(", ")}: no pixel density recorded, shown at 1x (one pixel per canvas unit). If ${big.length === 1 ? "it is a retina screenshot" : "these are retina screenshots"}, set scale: 2 with update_images.`
@@ -419,7 +423,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
 
   tool(
     "search_images",
-    "Find images across all files (or one file) by words in their id, title, description, tags or source. Use it to find earlier screenshots or generated images.",
+    "Find images across all files (or one file) by words in their id, title, description, tags or source. Use it to find earlier screenshots or generated images. Each result has a link that zooms to the image.",
     {
       query: z.string().optional(),
       tags: z.array(z.string()).optional(),
@@ -429,7 +433,16 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
     ({ query, tags, file, limit }) => {
       const results = store.searchImages({ text: query, tags, file, limit })
       if (!results.length) return text("Nothing found.")
-      return text(results.map((r) => `${r.file}/${describeImage(r.image, r.image.section ? `in ${r.image.section}` : "loose")}`).join("\n"))
+      // The same picture often sits in several files; list it once with the other places.
+      const groups = new Map<string, typeof results>()
+      for (const r of results) groups.set(r.image.asset, [...(groups.get(r.image.asset) ?? []), r])
+      const lines = [...groups.values()].map(([first, ...rest]) => {
+        const where = [first!.image.section ? `in ${first!.image.section}` : "loose", `added ${ago(first!.image.createdAt)}`].join(" · ")
+        let line = `${first!.file}/${describeImage(first!.image, where)}\n      ${fileUrl(first!.file, first!.image.id)}`
+        if (rest.length) line += `\n      Same image also in: ${rest.map((r) => `${r.file}/${r.image.id}`).join(", ")}`
+        return line
+      })
+      return text(lines.join("\n"))
     },
     true,
   )
