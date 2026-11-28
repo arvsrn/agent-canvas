@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { z } from "zod"
 import { LABEL_SPACE } from "../shared/layout"
 import type { Comment, Image } from "../shared/types"
-import { ingest } from "./assets"
+import { assetPath, getAsset, ingest } from "./assets"
 import { db } from "./db"
 import { renderComment, renderImage, renderView } from "./render"
 import * as store from "./store"
@@ -18,7 +18,7 @@ Images can also sit loose on the canvas at x/y, but prefer sections.
 Putting images up: list_files (reuse a file that fits the work) or create_file, then upsert_section for each group, then add_images, then view to check it, then give the person the url.
 
 - Ids are yours to choose: short, lowercase, meaningful slugs (e.g. "settings-dark-empty"). Remember them so you can refer to images later without looking them up.
-- Titles say exactly what the image shows, in plain words, with what sets it apart from its neighbours first: "Settings dialog, Providers tab, no API keys, dark mode". Keep them under about 60 characters: zoomed out, the canvas cuts titles to the image's width. No marketing words, no "showcasing", no emoji.
+- Titles say exactly what the image shows, in plain words, with what sets it apart from its neighbours first: "Settings dialog, Providers tab, no API keys, dark mode". Keep them under about 40 characters: zoomed out, the canvas cuts titles to the image's width. No marketing words, no "showcasing", no emoji.
 - Descriptions are optional. Only add one when something important does not fit in the title.
 - One section per group the person will compare. Light and dark (or before and after) go in two sections side by side: place: { to: "<light section>", side: "right" }. A later round goes below the earlier one: side: "below". Leave unrelated groups far apart.
 - columns: 2–3 for full-window screenshots, 4–8 for icons and other small images.
@@ -66,7 +66,21 @@ function describeImage(image: Image, extra = "") {
 
 const pct = (v: number) => `${Math.round(v * 100)}%`
 
-function describeComment(c: Comment, images: Map<string, Image>) {
+/** Where a comment on the empty canvas is, relative to the closest section, so it can be read without a picture. */
+function nearSection(file: string, x: number, y: number) {
+  let best: { id: string; d: number; where: string } | null = null
+  for (const [id, r] of store.docLayout(file).sections) {
+    const dx = x < r.x ? r.x - x : x > r.x + r.w ? x - r.x - r.w : 0
+    const dy = y < r.y ? r.y - y : y > r.y + r.h ? y - r.y - r.h : 0
+    const d = Math.hypot(dx, dy)
+    const where =
+      d === 0 ? "inside" : dy >= dx ? (y < r.y ? `${Math.round(dy)} units above` : `${Math.round(dy)} units below`) : x < r.x ? `${Math.round(dx)} units left of` : `${Math.round(dx)} units right of`
+    if (!best || d < best.d) best = { id, d, where }
+  }
+  return best ? ` (${best.where} section ${best.id})` : ""
+}
+
+function describeComment(c: Comment, images: Map<string, Image>, file?: string) {
   const a = c.anchor
   const area = a.w !== undefined && a.h !== undefined
   let where: string
@@ -84,6 +98,7 @@ function describeComment(c: Comment, images: Map<string, Image>) {
     where = area
       ? `area on the canvas, not on an image: ${Math.round(a.x)},${Math.round(a.y)} size ${Math.round(a.w!)}×${Math.round(a.h!)} in canvas units`
       : `point on the canvas, not on an image: ${Math.round(a.x)},${Math.round(a.y)} in canvas units`
+    if (file) where += nearSection(file, a.x + (a.w ?? 0) / 2, a.y + (a.h ?? 0) / 2)
   }
   const edited = c.updatedAt - c.createdAt > 1000 ? `, edited ${ago(c.updatedAt)}` : ""
   return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${where}\n  "${c.body}"`
@@ -227,7 +242,7 @@ function createServer() {
 
   tool(
     "create_file",
-    "Create a canvas file. Use one file per project or review (e.g. \"desktop-audit\").",
+    "Create a canvas file. Use one file per project or review (e.g. \"desktop-audit\"). Fails if the id is taken; check list_files first to reuse a file that fits.",
     { name: z.string().min(1).describe("Human name, e.g. \"Desktop app audit\""), id: z.string().optional().describe("Slug id; generated from name if omitted") },
     ({ name, id }) => {
       const file = store.createFile({ name, id })
@@ -269,7 +284,7 @@ function createServer() {
 
   tool(
     "get_image",
-    "Get one image at up to 1800px, or a zoomed-in region of it. Optionally draws its comments on it.",
+    "Get one image at up to 1800px, or a zoomed-in region of it. Optionally draws its comments on it. Also gives the path of the original file, e.g. to make an edited version.",
     {
       file: fileArg,
       id: z.string(),
@@ -284,14 +299,16 @@ function createServer() {
       const list = comments ? store.listComments(file).filter((c) => c.anchor.image === id) : []
       const out = await renderImage(file, image, { region, comments: list })
       const legend = out.legend.length ? `\nComments:\n${out.legend.join("\n")}` : ""
-      return { content: [png(out.png), { type: "text", text: describeImage(image) + legend }] }
+      const mime = getAsset(image.asset)?.mime ?? "image"
+      const original = `\nOriginal file (${mime}, ${image.width}×${image.height}, no extension): ${assetPath(image.asset, "full")}`
+      return { content: [png(out.png), { type: "text", text: describeImage(image) + original + legend }] }
     },
     true,
   )
 
   tool(
     "add_images",
-    "Add images to a section (in order, at the end unless index/after/before is given) or loose on the canvas at x/y. Each image needs a source (path, url or base64 data) and a title. PNG, JPEG, WebP, GIF, AVIF and SVG all work. Create the section with upsert_section first.",
+    "Add images to a section (in order, at the end unless index/after/before is given) or loose on the canvas at x/y. Each image needs a source (path, url or base64 data) and a title. PNG, JPEG, WebP, GIF, AVIF and SVG all work. Create the section with upsert_section first. Sources that can't be read are skipped and listed; the rest are added.",
     {
       file: fileArg,
       section: z.string().optional().describe("Section id. Omit to place loose images (then each needs x and y)"),
@@ -317,14 +334,26 @@ function createServer() {
     async ({ file, section, index, after, before, images }) => {
       store.requireFile(file)
       if (section) store.requireSection(file, section)
+      // One unreadable source shouldn't sink the batch: add the rest and say what was skipped.
       const inputs: store.ImageInput[] = []
+      const given: typeof images = []
+      const skipped: string[] = []
       for (const image of images) {
-        const asset = await ingest(await loadSource(image))
-        inputs.push({ ...image, asset })
+        try {
+          inputs.push({ ...image, asset: await ingest(await loadSource(image)) })
+          given.push(image)
+        } catch (error) {
+          const why = error instanceof store.UserError ? error.message : `could not read it as an image (${error instanceof Error ? error.message : error})`
+          skipped.push(`  ${image.id ?? image.title}: ${why}`)
+        }
       }
+      if (!inputs.length) throw new store.UserError(`Nothing added.\n${skipped.join("\n")}`)
       const added = store.addImages(file, inputs, { section, index, after, before })
-      const explicit = new Set(added.filter((_, i) => images[i]?.scale !== undefined).map((i) => i.id))
-      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${scaleNotes(file, added, explicit)}\n${fileUrl(file, section ?? added[0]?.id)}`)
+      const explicit = new Set(added.filter((_, i) => given[i]?.scale !== undefined).map((i) => i.id))
+      const r = section ? store.docLayout(file).sections.get(section) : undefined
+      const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
+      const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
+      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${scaleNotes(file, added, explicit)}${size}\n${fileUrl(file, section ?? added[0]?.id)}`)
     },
   )
 
@@ -355,7 +384,7 @@ function createServer() {
 
   tool(
     "move_images",
-    "Reorder images within a section, move them to another section, or take them out of sections (section: null with x/y). The ids keep the order given.",
+    "Reorder images within a section, move them to another section, or take them out of sections (section: null with x/y). The ids keep the order given. To create or move a section itself, use upsert_section.",
     {
       file: fileArg,
       ids: z.array(z.string()).min(1),
@@ -365,11 +394,19 @@ function createServer() {
       y: z.number().optional(),
     },
     ({ file, ids, section, index, after, before, x, y }) => {
+      const from = new Set(ids.map((id) => store.requireImage(file, id).section).filter((s): s is string => !!s && s !== section))
       if (section === null) {
         if (x === undefined || y === undefined) throw new store.UserError("Loose images need x and y.")
         store.moveImages(file, ids, { section: null, x, y })
       } else store.moveImages(file, ids, { section, index, after, before })
-      return text(`Moved ${ids.length}.\n\n${overview(file)}`)
+      // Only the sections that changed, in their new order; overview has the rest.
+      const images = store.listImages(file)
+      const order = (s: string) => {
+        const list = images.filter((i) => i.section === s).sort((a, b) => a.order - b.order).map((i) => i.id)
+        return `  ${s}: ${list.length ? list.join(", ") : "(empty)"}`
+      }
+      const lines = [section ? order(section) : `  loose at ${x},${y}: ${ids.join(", ")}`, ...[...from].map(order)]
+      return text(`Moved ${ids.length}. New order:\n${lines.join("\n")}\n${fileUrl(file, section ?? ids[0])}`)
     },
   )
 
@@ -387,7 +424,7 @@ function createServer() {
     "upsert_section",
     `Create a section, or update one by id. Sections lay out their images in a grid with \`columns\` columns, each as wide as its widest image. Images always show at their real size. The section grows to fit.
 Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.
-Updating: pass the id and only the fields to change; the rest stay as they are. A new place or x/y moves the section.`,
+Updating: pass the id and only the fields to change; the rest stay as they are. A new place moves the section next to another one; x/y pins it at a fixed spot and drops its place. A placement that would make a loop is refused.`,
     {
       file: fileArg,
       id: z.string().optional().describe("Section slug; generated from the title if omitted"),
@@ -466,7 +503,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       if (image) list = list.filter((c) => c.anchor.image === image)
       if (section) list = list.filter((c) => c.anchor.image && images.get(c.anchor.image)?.section === section)
       if (!list.length) return text(`No ${status === "all" ? "" : status + " "}comments.`)
-      const body = list.map((c) => describeComment(c, images)).join("\n\n")
+      const body = list.map((c) => describeComment(c, images, file)).join("\n\n")
       const open = list.filter((c) => c.status === "open").map((c) => c.id)
       if (markRead && open.length) store.setCommentStatus(file, open, "read")
       return text(`${list.length} comments${markRead && open.length ? ` (${open.length} now marked read)` : ""}:\n\n${body}\n\nUse view_comments to see what they point at.`)
@@ -499,7 +536,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
           const out = await renderView(file, { rect }, { width: 1000 })
           content.push(png(out.png))
         }
-        content.push({ type: "text", text: describeComment(comment, images) })
+        content.push({ type: "text", text: describeComment(comment, images, file) })
       }
       return { content }
     },

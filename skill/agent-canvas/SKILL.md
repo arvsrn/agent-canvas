@@ -17,6 +17,20 @@ The tools are on the `agent-canvas` MCP server.
 4. `view` the file or section and fix what looks off.
 5. Give the person the link.
 
+Common calls (all take `file`, the file id):
+
+```js
+create_file({ id: "desktop-audit", name: "Desktop app audit" })
+upsert_section({ file, id: "dialogs-light", title: "Dialogs, light mode", columns: 3 })
+upsert_section({ file, id: "dialogs-dark", title: "Dialogs, dark mode", columns: 3, place: { to: "dialogs-light", side: "right" } })
+add_images({ file, section: "dialogs-light", images: [{ id: "settings-light", path: "/abs/path.png", title: "Settings dialog, General tab, light mode", scale: 2 }] })
+move_images({ file, ids: ["error-toast"], section: "toasts", index: 0 })
+update_images({ file, images: [{ id: "settings-light", title: "…", scale: 2 }] })
+view({ file, section: "dialogs-light" })
+list_comments({ file }) · view_comments({ file, ids }) · mark_comments({ file, ids, status: "addressed" })
+search_images({ query: "settings providers dark" })
+```
+
 ## Structure
 
 - **File**: one per project or review ("desktop-audit", "onboarding-redesign"). Reuse an existing file when the work belongs to it; check `list_files` first.
@@ -37,7 +51,8 @@ The title is the only text the person sees under each image at a glance, so it m
 - Say exactly what the image shows, including the state: "Settings dialog, Providers tab, no API keys added, dark mode".
 - Plain words, nouns first, comma-separated details. No sentences, no "Showcasing…", "Beautiful…", "This image shows…", no emoji, no marketing words.
 - Every detail that makes this image different from its neighbours belongs in the title. If two images would get the same title, the titles are missing something.
-- Put what sets the image apart from its neighbours first, and keep titles under about 60 characters. The person mostly sees the canvas zoomed out, where titles are cut to the image's width: "Option 3, notebook with orange bookmark" survives the cut, "Inkwell app icon concept featuring a notebook…" doesn't.
+- Put what sets the image apart from its neighbours first, and keep titles under about 40 characters. The person mostly sees the canvas zoomed out, where titles are cut to the image's width: "Option 3, notebook with orange bookmark" survives the cut, "Inkwell app icon concept featuring a notebook…" doesn't.
+- For a batch of look-alike images (avatars, frames of an animation), a plain numbered title ("Avatar 12") is fine; describe the batch in the section title.
 - Number options the person will pick from ("Option 1, …"), so "options 2 and 5" in chat maps to images. Keep the numbers unique across rounds: a later round continues the count (7, 8, …) or names its parent ("2A, 2B, 5A"), so "option 2" never means two images.
 
 Descriptions are optional. Add one only when there's something important that doesn't fit in the title (how to reproduce the state, what changed since the last round). One or two short plain sentences.
@@ -47,7 +62,7 @@ Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon opti
 ## Layout
 
 - One section per group the person will want to compare: one screen's states, one round of options, one theme.
-- `columns`: how many images side by side. 3–4 for full-window screenshots, 4–8 for small things (toasts, icons).
+- `columns`: how many images side by side. 2–3 for full-window screenshots (light and dark sections sit side by side, so keep each narrow), 4–8 for small things (toasts, icons).
 - Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
 - Screenshots from the same display must all get the same `scale`, even when only some of the files record it; otherwise one of a light/dark pair shows twice as big as the other. `add_images` warns when this happens; fix it with `update_images`.
 - Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
@@ -71,7 +86,7 @@ The person leaves comments in batches and then tells you to look. The loop:
 3. Do the work.
 4. `mark_comments` with `status: "addressed"` for each one you've handled. Leave the rest as "read". If the person edits a comment it goes back to "open".
 
-Some comments ask for things you can't do from the canvas, like changing the app's code, or are just reactions ("hm, feels empty"). Do what you can (a mockup or new screenshot next to the original is often a good answer), and leave the rest as "read" with a short note in your reply saying what's needed. Never handle a comment that's already "addressed" again.
+Some comments ask for things you can't do from the canvas, like changing the app's code, or are just reactions ("hm, feels empty"). Do what you can (a mockup or new screenshot next to the original is often a good answer; `get_image` gives the original file's path to edit), and leave the rest as "read" with a short note in your reply saying what's needed. Never handle a comment that's already "addressed" again.
 
 There are no replies. Report what you did in the chat, not on the canvas. When a comment asks for a change to an image (e.g. a new screenshot after a fix), add the new image next to the old one or replace it, then mark the comment addressed.
 
