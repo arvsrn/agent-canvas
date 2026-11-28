@@ -3,7 +3,7 @@ import type { Image, Section } from "./types"
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export const SECTION_PAD = 48
-export const SECTION_PAD_TOP = 88
+export const SECTION_PAD_TOP = SECTION_PAD
 export const LABEL_SPACE = 28
 export const EMPTY_SECTION = { w: 480, h: 240 }
 
@@ -46,13 +46,13 @@ function measure(section: Section, images: Image[]): Local {
     x += w + gap
   }
   const rects: [string, Rect][] = []
-  let y = SECTION_PAD_TOP
+  let y = SECTION_PAD
   for (let start = 0; start < images.length; start += columns) {
     let rowHeight = 0
     for (let i = start; i < Math.min(start + columns, images.length); i++) {
       const size = sizes[i]!
-      rects.push([images[i]!.id, { x: offsets[i - start]!, y: y + LABEL_SPACE, w: size.w, h: size.h }])
-      rowHeight = Math.max(rowHeight, LABEL_SPACE + size.h)
+      rects.push([images[i]!.id, { x: offsets[i - start]!, y, w: size.w, h: size.h }])
+      rowHeight = Math.max(rowHeight, size.h)
     }
     y += rowHeight + gap
   }
@@ -116,9 +116,9 @@ export function layout(sectionList: Iterable<Section>, imageList: Iterable<Image
   for (const rect of out.sections.values()) bounds = union(bounds, rect)
   for (const image of loose.sort((a, b) => a.createdAt - b.createdAt)) {
     const size = imageSize(image)
-    out.images.set(image.id, { x: image.x, y: image.y + LABEL_SPACE, w: size.w, h: size.h })
+    out.images.set(image.id, { x: image.x, y: image.y, w: size.w, h: size.h })
     out.order.push(image.id)
-    bounds = union(bounds, { x: image.x, y: image.y, w: size.w, h: size.h + LABEL_SPACE })
+    bounds = union(bounds, { x: image.x, y: image.y, w: size.w, h: size.h })
   }
   out.bounds = bounds
   return out

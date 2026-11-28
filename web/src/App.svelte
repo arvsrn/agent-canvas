@@ -10,11 +10,21 @@
   import ZoomMenu from "./ui/ZoomMenu.svelte"
 
   let path = $state(location.pathname)
+  let copied = $state(false)
+  let copyTimer: ReturnType<typeof setTimeout> | null = null
   const fileId = $derived(path.match(/^\/f\/([^/]+)/)?.[1] ? decodeURIComponent(path.match(/^\/f\/([^/]+)/)![1]!) : null)
 
   export function navigate(to: string) {
     history.pushState(null, "", to)
     path = location.pathname
+  }
+
+  async function copyLink() {
+    if (!doc.file) return
+    await navigator.clipboard.writeText(location.href.split("?")[0]!)
+    copied = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => (copied = false), 1200)
   }
 
   $effect(() => {
@@ -75,8 +85,13 @@
     <FileSwitcher />
   </div>
   <div class="top right">
-    <Presence />
-    <ZoomMenu />
+    <div class="top-card">
+      <Presence />
+      <ZoomMenu />
+      {#if doc.file}
+        <button class="copy-btn" onclick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
+      {/if}
+    </div>
   </div>
 
   {#if doc.status === "missing" || (!fileId && doc.status !== "connecting" && !doc.files.length)}
@@ -120,6 +135,59 @@
   .right {
     right: 12px;
   }
+  .top-card {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 34px;
+    padding: 4px 5px;
+    border-radius: var(--floating-radius);
+  }
+  .top-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--surface-floating);
+    border: 1px solid var(--border-floating);
+    box-shadow: var(--shadow-floating);
+    backdrop-filter: blur(14px);
+  }
+  .copy-btn {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    margin-left: 2px;
+    height: var(--control-height);
+    padding: 2px 8px;
+    border: 1px solid var(--border-control-strong);
+    border-radius: var(--control-radius);
+    background: var(--surface-control-raised-strong);
+    box-shadow: var(--shadow-raised);
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--font-size-ui);
+    font-weight: 450;
+    line-height: 20px;
+    letter-spacing: 0.005em;
+    cursor: default;
+    user-select: none;
+    outline: none;
+    white-space: nowrap;
+  }
+  .copy-btn:hover {
+    background: var(--surface-control-raised-hover);
+  }
+  .copy-btn:active {
+    scale: 0.995;
+  }
   .empty {
     position: absolute;
     left: 50%;
@@ -152,9 +220,11 @@
     transform: translateX(-50%);
     padding: 6px 12px;
     border-radius: 999px;
-    background: var(--surface);
-    box-shadow: var(--popover-shadow);
-    font-size: 12px;
+    background: var(--surface-floating);
+    border: 1px solid var(--border-floating);
+    box-shadow: var(--shadow-floating);
+    backdrop-filter: blur(14px);
+    font-size: var(--font-size-ui);
     color: var(--text-2);
   }
 </style>

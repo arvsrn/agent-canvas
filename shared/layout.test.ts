@@ -46,14 +46,20 @@ describe("layout", () => {
     ]
     const lay = layout([s], imgs)
     // Col 0 width = max(100, 300) = 300; Col 1 width = 200
-    expect(lay.images.get("i0")).toEqual({ x: SECTION_PAD, y: SECTION_PAD_TOP + LABEL_SPACE, w: 100, h: 80 })
-    expect(lay.images.get("i1")).toEqual({ x: SECTION_PAD + 300 + 20, y: SECTION_PAD_TOP + LABEL_SPACE, w: 200, h: 120 })
-    // Row 0 height = LABEL_SPACE + max(80, 120) = LABEL_SPACE + 120
+    expect(lay.images.get("i0")).toEqual({ x: SECTION_PAD, y: SECTION_PAD, w: 100, h: 80 })
+    expect(lay.images.get("i1")).toEqual({ x: SECTION_PAD + 300 + 20, y: SECTION_PAD, w: 200, h: 120 })
+    // Row 0 height = max(80, 120) = 120, uniform padding on all sides
     expect(lay.images.get("i2")).toEqual({
       x: SECTION_PAD,
-      y: SECTION_PAD_TOP + LABEL_SPACE + 120 + 20 + LABEL_SPACE,
+      y: SECTION_PAD + 120 + 20,
       w: 300,
       h: 60,
+    })
+    expect(lay.sections.get("s1")).toEqual({
+      x: 0,
+      y: 0,
+      w: SECTION_PAD + 300 + 20 + 200 + SECTION_PAD,
+      h: SECTION_PAD + 120 + 20 + 60 + SECTION_PAD,
     })
     expect(lay.order).toEqual(["i0", "i1", "i2"])
   })

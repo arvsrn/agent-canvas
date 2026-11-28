@@ -1,5 +1,5 @@
 import sharp, { type OverlayOptions } from "sharp"
-import { anchorRect, intersects, LABEL_SPACE, SECTION_PAD_TOP, type Rect } from "../shared/layout"
+import { anchorRect, intersects, LABEL_SPACE, type Rect } from "../shared/layout"
 import type { Comment, Image } from "../shared/types"
 import { getAsset, pickTier } from "./assets"
 import { docLayout, getSection, listComments, listImages, listSections, requireFile, UserError } from "./store"
@@ -47,12 +47,10 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
   const view = { x: area.x - pad, y: area.y - pad, w: area.w + pad * 2, h: area.h + pad * 2 }
   const want = Math.min(opts.width ?? 1600, MAX_SIDE)
   const fit = () => Math.min(want / view.w, MAX_SIDE / view.h, 2)
-  // Like the app: section titles sit in the section's top padding when it has room for them and
-  // the image captions below, otherwise just above the section (so the view grows to show them).
-  const chipSize = (scale: number) => Math.max(12, Math.min(22, SECTION_PAD_TOP * scale * 0.3))
-  const chipInside = (scale: number) => SECTION_PAD_TOP * scale >= chipSize(scale) * 2 + 20
+  // Like the app: section titles always sit just above the section (so the view grows to show them).
+  const chipSize = (scale: number) => Math.max(12, Math.min(22, 26 * scale))
   let scale = fit()
-  if (!chipInside(scale)) {
+  if (sections.length) {
     const room = (chipSize(scale) + 14) / scale
     view.y -= room
     view.h += room
@@ -70,10 +68,8 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     if (!intersects(r, view)) continue
     under.push(`<rect x="${sx(r.x)}" y="${sy(r.y)}" width="${r.w * scale}" height="${r.h * scale}" rx="6" fill="${SECTION_FILL}" stroke="${SECTION_STROKE}"/>`)
     const size = chipSize(scale)
-    const inside = chipInside(scale)
-    const label = esc(truncate(`${s.title}  [${s.id}]`, Math.max(r.w * scale - (inside ? 24 : 0), 160), size))
-    const ty = inside ? sy(r.y) + size + 8 : sy(r.y) - 8
-    over.push(`<text x="${sx(r.x) + (inside ? 12 : 0)}" y="${ty}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
+    const label = esc(truncate(`${s.title}  [${s.id}]`, Math.max(r.w * scale, 160), size))
+    over.push(`<text x="${sx(r.x)}" y="${sy(r.y) - 8}" font-size="${size}" font-weight="600" fill="#1e1e1e">${label}</text>`)
   }
 
   const layers: OverlayOptions[] = []

@@ -66,13 +66,13 @@
 
 <div class="thread" style:left="{left}px" style:top="{top}px" onpointerdown={(e) => e.stopPropagation()} role="dialog" tabindex="-1">
   <header>
-    <Avatar id={comment.author.id} size={24} />
+    <Avatar id={comment.author.id} size={20} />
     <div class="who">
       <span class="name">{comment.author.name}</span>
       <span class="time">{ago(comment.createdAt)}{edited ? " · edited" : ""}</span>
     </div>
     <button class="icon" onclick={() => (ui.open = null)} aria-label="Close">
-      <svg viewBox="0 0 16 16" width="12" height="12"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M5.5 5.5L8 8M10.5 10.5L8 8M8 8L5.5 10.5M8 8L10.5 5.5" stroke="currentColor" stroke-linecap="round" /></svg>
     </button>
   </header>
   {#if editing}
@@ -99,10 +99,12 @@
     pointer-events: auto;
     position: absolute;
     width: 300px;
-    padding: 12px;
-    border-radius: 12px;
-    background: var(--surface);
-    box-shadow: var(--popover-shadow);
+    padding: 10px 12px;
+    border-radius: var(--popover-radius);
+    background: var(--surface-floating);
+    border: 1px solid var(--border-floating);
+    box-shadow: var(--shadow-floating);
+    backdrop-filter: blur(14px);
     color: var(--text);
     cursor: default;
     user-select: text;
@@ -120,21 +122,23 @@
     min-width: 0;
   }
   .name {
-    font-weight: 600;
-    font-size: 13px;
+    font-weight: 500;
+    font-size: var(--font-size-ui);
+    color: var(--text-strong);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .time {
     color: var(--text-3);
-    font-size: 12px;
+    font-size: var(--font-size-label);
     white-space: nowrap;
   }
   .body {
     margin: 8px 0 0;
     font-size: 13px;
     line-height: 19px;
+    color: var(--text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -152,16 +156,16 @@
     flex: 1;
   }
   .status {
-    font-size: 11px;
+    font-size: var(--font-size-label);
     font-weight: 500;
     padding: 2px 7px;
     border-radius: 999px;
-    background: var(--fill-1);
+    background: var(--surface-control);
     color: var(--text-2);
   }
   .status[data-status="read"] {
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
+    background: var(--accent-wash);
+    color: var(--accent-indicator);
   }
   .status[data-status="addressed"] {
     background: color-mix(in srgb, var(--success) 16%, transparent);
@@ -172,54 +176,62 @@
     width: 100%;
     margin-top: 8px;
     resize: none;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border-control-strong);
+    border-radius: var(--control-radius);
     outline: none;
-    background: transparent;
+    background: var(--surface-field);
     color: var(--text);
     font: 13px/19px var(--font);
     padding: 6px 8px;
   }
   textarea:focus {
-    border-color: var(--accent);
+    border-color: transparent;
+    outline: 2px solid var(--accent-focus);
+    outline-offset: -1px;
   }
   button {
     border: none;
     background: none;
     color: inherit;
     font: inherit;
-    cursor: pointer;
+    cursor: default;
   }
   .icon {
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
+    width: var(--control-height);
+    height: var(--control-height);
+    border-radius: var(--control-radius);
     display: grid;
     place-items: center;
-    color: var(--text-2);
+    color: var(--text-3);
   }
   .icon:hover {
-    background: var(--fill-1);
+    background: var(--surface-control);
+    color: var(--text);
   }
   .text {
-    font-size: 12px;
-    padding: 4px 8px;
-    border-radius: 6px;
+    height: var(--control-height);
+    font-size: var(--font-size-ui);
+    padding: 0 8px;
+    border-radius: var(--control-radius);
     color: var(--text-2);
   }
   .text:hover {
-    background: var(--fill-1);
+    background: var(--surface-control);
     color: var(--text);
   }
   .danger:hover {
     color: var(--danger);
   }
   .primary {
-    font-size: 12px;
-    font-weight: 500;
-    padding: 5px 10px;
-    border-radius: 6px;
+    height: var(--control-height);
+    font-size: var(--font-size-ui);
+    font-weight: 450;
+    padding: 0 10px;
+    border-radius: var(--control-radius);
     background: var(--accent);
-    color: white;
+    color: var(--text-on-accent);
+  }
+  .primary:hover {
+    filter: brightness(1.08);
   }
 </style>

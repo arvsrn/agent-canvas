@@ -260,7 +260,7 @@
     transform: translate(0, -100%) scale(1.08);
   }
   .pin.active {
-    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent);
+    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
   }
   .pin.addressed:not(.active):not(:hover) {
     opacity: 0.55;
@@ -278,7 +278,7 @@
     color: white;
   }
   .badge.read {
-    background: var(--accent);
+    background: var(--accent-indicator);
   }
   .badge.done {
     background: var(--success);
@@ -304,8 +304,8 @@
   }
   .band {
     position: absolute;
-    border: 1.5px dashed var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border: 1.5px dashed var(--accent-indicator);
+    background: color-mix(in srgb, var(--accent-indicator) 10%, transparent);
     border-radius: 2px;
   }
   .cluster {
@@ -319,7 +319,7 @@
     font: 600 13px var(--font);
   }
   .cluster:hover {
-    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent);
+    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
   }
   .count,
   .faces {
@@ -344,11 +344,13 @@
     top: -36px;
     max-width: 260px;
     padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--surface);
-    box-shadow: var(--popover-shadow);
-    font-size: 12px;
-    line-height: 16px;
+    border-radius: var(--popover-radius);
+    background: var(--surface-menu);
+    border: 1px solid var(--border-menu);
+    box-shadow: var(--shadow-menu);
+    backdrop-filter: blur(14px);
+    font-size: var(--font-size-ui);
+    line-height: var(--line-height-ui);
     color: var(--text);
   }
   .preview-name {

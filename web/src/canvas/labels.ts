@@ -1,4 +1,3 @@
-import { LABEL_SPACE, SECTION_PAD_TOP } from "../../../shared/layout"
 import type { Camera } from "./camera"
 import type { Scene } from "./scene"
 
@@ -6,6 +5,7 @@ export type LabelPalette = {
   chip: string
   chipText: string
   title: string
+  titleActive: string
   accent: string
 }
 
@@ -22,15 +22,17 @@ export type LabelFrame = {
 }
 
 const FONT = "Inter, system-ui, -apple-system, sans-serif"
-const TITLE_REF = 11
-const TITLE_FONT = (size: number) => `400 ${size}px ${FONT}`
+// Matches Runic's overlay labels: fixed 11px screen size regardless of zoom, 8px gap above the box.
+const TITLE_FONT = `400 11px ${FONT}`
+const LABEL_GAP = 8
+const LABEL_ELLIPSIS_RESERVE = 10
 const CHIP_FONT = `500 12px ${FONT}`
 const CHIP_H = 24
 const CHIP_PAD = 8
 
 /**
- * Text widths measured once per string at a reference size and scaled, so fitting a title to its
- * image while zooming is arithmetic instead of measureText calls.
+ * Text widths measured once per string at its fixed screen font, so fitting a title to its
+ * box while zooming is binary search over cached prefix widths instead of measureText calls.
  */
 class Measure {
   #ctx: OffscreenCanvasRenderingContext2D
@@ -43,17 +45,17 @@ class Measure {
     this.#ellipsis = this.#ctx.measureText("…").width
   }
 
-  /** `text` cut with an ellipsis to fit `max` px when drawn at `k` times the reference size. */
-  fit(text: string, max: number, k = 1): string {
+  /** `text` cut with an ellipsis to fit `max` screen px. */
+  fit(text: string, max: number): string {
+    if (max <= 0) return ""
     let e = this.#cache.get(text)
     if (!e) {
       e = { full: this.#ctx.measureText(text).width, prefix: null, max: -1, fit: text }
       if (this.#cache.size > 50000) this.#cache.clear()
       this.#cache.set(text, e)
     }
-    const limit = max / k
-    if (e.full <= limit) return text
-    if (Math.abs(e.max - limit) < 2) return e.fit
+    if (e.full <= max) return text
+    if (Math.abs(e.max - max) < 2) return e.fit
     if (!e.prefix) {
       e.prefix = new Float32Array(text.length + 1)
       for (let i = 1; i <= text.length; i++) e.prefix[i] = this.#ctx.measureText(text.slice(0, i)).width
@@ -62,21 +64,21 @@ class Measure {
     let hi = text.length
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
-      if (e.prefix[mid]! + this.#ellipsis <= limit) lo = mid
+      if (e.prefix[mid]! + this.#ellipsis <= max) lo = mid
       else hi = mid - 1
     }
-    e.max = limit
+    e.max = max
     e.fit = lo === 0 ? "" : text.slice(0, lo).trimEnd() + "…"
     return e.fit
   }
 
-  width(text: string, k = 1) {
+  width(text: string) {
     let e = this.#cache.get(text)
     if (!e) {
       e = { full: this.#ctx.measureText(text).width, prefix: null, max: -1, fit: text }
       this.#cache.set(text, e)
     }
-    return e.full * k
+    return e.full
   }
 }
 
@@ -89,9 +91,9 @@ document.fonts?.addEventListener("loadingdone", () => {
   chips = null
 })
 
-/** Section chips and image titles, drawn at a fixed screen size over the WebGPU layer. */
+/** Section chips and image titles, drawn at a constant screen size (never scaling with zoom), matching Runic. */
 export function drawLabels(ctx: CanvasRenderingContext2D, frame: LabelFrame) {
-  titles ??= new Measure(TITLE_FONT(TITLE_REF))
+  titles ??= new Measure(TITLE_FONT)
   chips ??= new Measure(CHIP_FONT)
   const { camera, dpr, palette, scene } = frame
   const { x: camX, y: camY, scale } = camera
@@ -99,11 +101,6 @@ export function drawLabels(ctx: CanvasRenderingContext2D, frame: LabelFrame) {
   const H = frame.height
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-  // Image titles: 11px, sitting just above the image and allowed to use the row gap above it.
-  // They shrink when even that gets small and hide below 7px.
-  const space = (LABEL_SPACE + 40) * scale
-  const size = Math.min(11, space * 0.7)
-  const showTitles = size >= 7
   const hoverOn = frame.hover >= 0
   let chipsOn = false
   const sr = scene.sectionRects
@@ -114,31 +111,33 @@ export function drawLabels(ctx: CanvasRenderingContext2D, frame: LabelFrame) {
     const sy = sr[i * 4 + 1]! * scale + camY
     if (sw >= 28 && sh >= 16 && sx < W + 40 && sx + sw > -40 && sy < H + 40 && sy + sh > -40) chipsOn = true
   }
-  if (!showTitles && !hoverOn && !chipsOn) {
+  const hasVisibleImages = frame.visibleCount > 0
+  if (!hasVisibleImages && !hoverOn && !chipsOn) {
     if (!blank) ctx.clearRect(0, 0, W, H)
     blank = true
     return
   }
   blank = false
   ctx.clearRect(0, 0, W, H)
-  ctx.textBaseline = "middle"
 
   const r = scene.rects
-  if (showTitles) {
-    const k = size / TITLE_REF
-    ctx.font = TITLE_FONT(+size.toFixed(1))
+  if (hasVisibleImages) {
+    ctx.font = TITLE_FONT
+    ctx.textBaseline = "bottom"
+    ctx.textAlign = "left"
     ctx.fillStyle = palette.title
-    const ty = size * 0.5 + 5
     for (let n = 0; n < frame.visibleCount; n++) {
       const i = frame.visible[n]!
+      if (i === frame.hover) continue
       const o = i * 4
       const sw = r[o + 2]! * scale
-      if (sw < 24 || i === frame.hover) continue
+      const maxWidth = sw - LABEL_ELLIPSIS_RESERVE
+      if (maxWidth <= 0) continue
       const sx = r[o]! * scale + camX
       const sy = r[o + 1]! * scale + camY
-      if (sx > W || sx + sw < 0 || sy - ty > H + 10 || sy < -10) continue
-      const text = titles.fit(scene.titles[i]!, sw, k)
-      if (text) ctx.fillText(text, sx, sy - ty)
+      if (sx > W || sx + sw < 0 || sy - LABEL_GAP - 16 > H || sy - LABEL_GAP < 0) continue
+      const text = titles.fit(scene.titles[i]!, maxWidth)
+      if (text) ctx.fillText(text, sx, sy - LABEL_GAP)
     }
   }
 
@@ -148,32 +147,35 @@ export function drawLabels(ctx: CanvasRenderingContext2D, frame: LabelFrame) {
     const sy = r[o + 1]! * scale + camY
     const sw = r[o + 2]! * scale
     const sh = r[o + 3]! * scale
-    if (showTitles && sw >= 24) {
-      const text = titles.fit(scene.titles[frame.hover]!, sw, size / TITLE_REF)
-      ctx.fillStyle = palette.accent
-      if (text) ctx.fillText(text, sx, sy - size * 0.5 - 5)
+    const maxWidth = sw - LABEL_ELLIPSIS_RESERVE
+    if (maxWidth > 0) {
+      ctx.font = TITLE_FONT
+      ctx.textBaseline = "bottom"
+      ctx.textAlign = "left"
+      ctx.fillStyle = palette.titleActive
+      const text = titles.fit(scene.titles[frame.hover]!, maxWidth)
+      if (text) ctx.fillText(text, sx, sy - LABEL_GAP)
     }
     ctx.strokeStyle = palette.accent
-    ctx.lineWidth = 1.5
-    ctx.strokeRect(Math.round(sx) - 0.75, Math.round(sy) - 0.75, Math.round(sw) + 1.5, Math.round(sh) + 1.5)
+    ctx.lineWidth = 2
+    ctx.strokeRect(sx - 1, sy - 1, sw + 2, sh + 2)
   }
 
   if (!chipsOn) return
   ctx.font = CHIP_FONT
-  const inset = 8
-  // Inside the section's top padding when it fits, otherwise just above the section.
-  const inside = SECTION_PAD_TOP * scale >= CHIP_H + inset * 2
+  ctx.textBaseline = "middle"
+  ctx.textAlign = "left"
   for (let i = 0; i < scene.sectionCount; i++) {
     const sw = sr[i * 4 + 2]! * scale
     const sh = sr[i * 4 + 3]! * scale
     const sx = sr[i * 4]! * scale + camX
     const sy = sr[i * 4 + 1]! * scale + camY
     if (sw < 28 || sh < 16 || sx > W + 40 || sx + sw < -40 || sy > H + 40 || sy + sh < -40) continue
-    const text = chips.fit(scene.sectionTitles[i]!, Math.max(0, sw - (inside ? inset * 2 : 0) - CHIP_PAD * 2))
+    const text = chips.fit(scene.sectionTitles[i]!, Math.max(0, sw - CHIP_PAD * 2))
     if (!text) continue
     const w = chips.width(text) + CHIP_PAD * 2
-    const x = Math.round(inside ? sx + inset : sx)
-    const y = Math.round(inside ? sy + inset : sy - CHIP_H - 6)
+    const x = Math.round(sx)
+    const y = Math.round(sy - CHIP_H - LABEL_GAP)
     ctx.fillStyle = palette.chip
     ctx.beginPath()
     ctx.roundRect(x, y, w, CHIP_H, 6)

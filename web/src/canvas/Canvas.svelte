@@ -24,21 +24,33 @@
   let raf = 0
 
   const LIGHT: Palette = {
-    background: [0.961, 0.961, 0.961, 1],
+    background: [0.953, 0.953, 0.957, 1],
     section: [1, 1, 1, 1],
     sectionStroke: [0, 0, 0, 0.08],
     placeholder: [0.91, 0.91, 0.91, 1],
-    grid: [0.55, 0.55, 0.55, 0.28],
+    grid: [0.5, 0.5, 0.5, 0.22],
   }
   const DARK: Palette = {
-    background: [0.118, 0.118, 0.118, 1],
-    section: [0.173, 0.173, 0.173, 1],
-    sectionStroke: [1, 1, 1, 0.07],
-    placeholder: [0.24, 0.24, 0.24, 1],
-    grid: [0.5, 0.5, 0.5, 0.32],
+    background: [0.133, 0.133, 0.133, 1],
+    section: [0.161, 0.161, 0.161, 1],
+    sectionStroke: [1, 1, 1, 0.08],
+    placeholder: [0.22, 0.22, 0.22, 1],
+    grid: [0.5, 0.5, 0.5, 0.22],
   }
-  const LIGHT_LABELS: LabelPalette = { chip: "#ebebeb", chipText: "#1e1e1e", title: "#8a8a8a", accent: "#0d99ff" }
-  const DARK_LABELS: LabelPalette = { chip: "#383838", chipText: "#f2f2f2", title: "#9a9a9a", accent: "#0c8ce9" }
+  const LIGHT_LABELS: LabelPalette = {
+    chip: "#ebebed",
+    chipText: "#1e1e1e",
+    title: "#7a7a7a",
+    titleActive: "#2e8ef3",
+    accent: "#2e8ef3",
+  }
+  const DARK_LABELS: LabelPalette = {
+    chip: "#363636",
+    chipText: "#ffffff",
+    title: "#8c8c8c",
+    titleActive: "#7cc4f8",
+    accent: "#2e8ef3",
+  }
 
   let dirtyGpu = true
   let dirtyLabels = true
@@ -244,6 +256,7 @@
         return
       }
       ui.draft = null
+      return
     }
     gesture = { kind: "comment", id: e.pointerId, start: screenToWorld(p.x, p.y), sx: p.x, sy: p.y, area: false }
     capture(e.pointerId)
