@@ -90,6 +90,11 @@ function nearSection(file: string, x: number, y: number) {
 }
 
 function describeComment(c: Comment, images: Map<string, Image>, file?: string) {
+  const edited = c.updatedAt - c.createdAt > 1000 ? `, edited ${ago(c.updatedAt)}` : ""
+  return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${commentWhere(c, images, file)}\n  "${c.body}"`
+}
+
+function commentWhere(c: Comment, images: Map<string, Image>, file?: string) {
   const a = c.anchor
   const area = a.w !== undefined && a.h !== undefined
   let where: string
@@ -109,8 +114,7 @@ function describeComment(c: Comment, images: Map<string, Image>, file?: string) 
       : `point on the canvas, not on an image: ${Math.round(a.x)},${Math.round(a.y)} in canvas units`
     if (file) where += nearSection(file, a.x + (a.w ?? 0) / 2, a.y + (a.h ?? 0) / 2)
   }
-  const edited = c.updatedAt - c.createdAt > 1000 ? `, edited ${ago(c.updatedAt)}` : ""
-  return `[${c.id}] ${c.status} · ${c.author.name} · ${ago(c.createdAt)}${edited}\n  ${where}\n  "${c.body}"`
+  return where
 }
 
 /**
@@ -574,7 +578,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       else if (status !== "all") list = list.filter((c) => c.status === status)
       if (image) list = list.filter((c) => c.anchor.image === image)
       if (section) list = list.filter((c) => c.anchor.image && images.get(c.anchor.image)?.section === section)
-      const data = list.map((c) => ({ id: c.id, status: c.status, author: c.author.name, body: c.body, image: c.anchor.image, anchor: c.anchor, createdAt: c.createdAt, updatedAt: c.updatedAt }))
+      const data = list.map((c) => ({ id: c.id, status: c.status, author: c.author.name, body: c.body, where: commentWhere(c, images, file), image: c.anchor.image, anchor: c.anchor, createdAt: c.createdAt, updatedAt: c.updatedAt }))
       if (!list.length) return both(`No ${status === "all" ? "" : status + " "}comments.`, { comments: [] })
       const body = list.map((c) => describeComment(c, images, file)).join("\n\n")
       const open = list.filter((c) => c.status === "open").map((c) => c.id)
@@ -589,6 +593,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
           status: z.enum(["open", "read", "addressed"]).describe("Status before this call marked open ones read"),
           author: z.string(),
           body: z.string(),
+          where: z.string().describe("What it points at, in words; view_comments shows it"),
           image: z.string().nullable(),
           anchor: z.object({ image: z.string().nullable(), x: z.number(), y: z.number(), w: z.number().optional(), h: z.number().optional() }).describe("0–1 fractions of the image, or canvas units when image is null"),
           createdAt: z.number(),
