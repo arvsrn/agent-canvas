@@ -10,6 +10,7 @@ import { renderComment, renderImage, renderView } from "./render"
 import * as store from "./store"
 
 export const PUBLIC_URL = process.env.AGENT_CANVAS_PUBLIC_URL ?? "http://localhost:4401"
+const LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(PUBLIC_URL).hostname)
 
 export const INSTRUCTIONS = `agent-canvas is a shared canvas for showing images to a person and reading their feedback.
 Files hold sections; sections hold images in an automatic grid (you never position images inside a section).
@@ -38,9 +39,17 @@ const positionSchema = {
 const fileArg = z.string().describe("File id")
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
-type Result = { content: Content[]; isError?: boolean }
+type Result = { content: Content[]; isError?: boolean; structuredContent?: Record<string, unknown> }
 
 const text = (t: string): Result => ({ content: [{ type: "text", text: t }] })
+/** Prose for models reading the result, plus the same facts as JSON for agents scripting the calls. */
+const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: data })
+
+const warningsOut = z.array(z.string()).describe("Things to check, e.g. scale mismatches")
+const imageOut = z.object({ id: z.string(), title: z.string(), section: z.string().nullable(), width: z.number(), height: z.number(), scale: z.number(), url: z.string() })
+const rectOut = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })
+const imageData = (file: string, i: Image) => ({ id: i.id, title: i.title, section: i.section, width: i.width, height: i.height, scale: i.scale, url: fileUrl(file, i.id) })
+const rectData = (r: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 const png = (buf: Buffer): Content => ({ type: "image", data: buf.toString("base64"), mimeType: "image/png" })
 
 export const fileUrl = (file: string, focus?: string) =>
@@ -114,15 +123,15 @@ function scaleNotes(file: string, added: Image[], explicit: Set<string>) {
   const others = store.listImages(file).filter((i) => i.scale !== 1 && (!added[0]?.section || i.section === added[0].section))
   const mismatched = unsure.filter((i) => others.some((o) => o.width === i.width && o.height === i.height))
   if (mismatched.length) {
-    return `\nCheck the scale: ${mismatched.map((i) => i.id).join(", ")} ${mismatched.length === 1 ? "is" : "are"} shown at 1x, but other images here with the same pixel size are @${others[0]!.scale}x, so ${mismatched.length === 1 ? "it looks" : "they look"} twice as big. If they come from the same display, set scale with update_images.`
+    return `Check the scale: ${mismatched.map((i) => i.id).join(", ")} ${mismatched.length === 1 ? "is" : "are"} shown at 1x, but other images here with the same pixel size are @${others[0]!.scale}x, so ${mismatched.length === 1 ? "it looks" : "they look"} twice as big. If they come from the same display, set scale with update_images.`
   }
   const huge = unsure.filter((i) => i.width >= 6000 || i.height >= 6000)
   if (huge.length) {
-    return `\n${huge.map((i) => `${i.id} (${i.width}×${i.height})`).join(", ")}: shown at real size, one pixel per canvas unit, so ${huge.length === 1 ? "it dwarfs" : "they dwarf"} normal screenshots. To show ${huge.length === 1 ? "it" : "them"} smaller, set a higher scale with update_images (scale 4 shows a quarter as wide) or give ${huge.length === 1 ? "it" : "them"} a section of ${huge.length === 1 ? "its" : "their"} own.`
+    return `${huge.map((i) => `${i.id} (${i.width}×${i.height})`).join(", ")}: shown at real size, one pixel per canvas unit, so ${huge.length === 1 ? "it dwarfs" : "they dwarf"} normal screenshots. To show ${huge.length === 1 ? "it" : "them"} smaller, set a higher scale with update_images (scale 4 shows a quarter as wide) or give ${huge.length === 1 ? "it" : "them"} a section of ${huge.length === 1 ? "its" : "their"} own.`
   }
   const big = unsure.filter((i) => i.width >= 1800)
   if (big.length) {
-    return `\n${big.map((i) => i.id).join(", ")}: no pixel density recorded, shown at 1x (one pixel per canvas unit). If ${big.length === 1 ? "it is a retina screenshot" : "these are retina screenshots"}, set scale: 2 with update_images.`
+    return `${big.map((i) => i.id).join(", ")}: no pixel density recorded, shown at 1x (one pixel per canvas unit). If ${big.length === 1 ? "it is a retina screenshot" : "these are retina screenshots"}, set scale: 2 with update_images.`
   }
   return ""
 }
@@ -217,8 +226,9 @@ function createServer() {
     schema: S,
     run: (args: z.infer<z.ZodObject<S>>) => Promise<Result> | Result,
     readOnly = false,
+    outputSchema?: z.ZodRawShape,
   ) => {
-    server.registerTool(name, { description, inputSchema: schema, annotations: { readOnlyHint: readOnly } }, (async (args: any) => {
+    server.registerTool(name, { description, inputSchema: schema, outputSchema, annotations: { readOnlyHint: readOnly } }, (async (args: any) => {
       const start = performance.now()
       try {
         const result = await run(args)
@@ -234,11 +244,21 @@ function createServer() {
     }) as any)
   }
 
-  tool("list_files", "List canvas files, most recently changed first.", {}, () => {
-    const files = store.listFiles()
-    if (!files.length) return text("No files yet. Create one with create_file.")
-    return text(files.map((f) => `${f.id} — "${f.name}" · changed ${ago(f.updatedAt)} · ${fileUrl(f.id)}`).join("\n"))
-  }, true)
+  tool(
+    "list_files",
+    "List canvas files, most recently changed first. Archived files are left out unless archived is true.",
+    { archived: z.boolean().optional().describe("List archived files instead") },
+    ({ archived }) => {
+      const files = store.listFiles({ archived })
+      const hidden = archived ? 0 : store.listFiles({ archived: true }).length
+      const note = hidden ? `\n(${hidden} archived file${hidden === 1 ? "" : "s"} not shown; list_files with archived: true)` : ""
+      const data = { files: files.map((f) => ({ id: f.id, name: f.name, updatedAt: f.updatedAt, url: fileUrl(f.id) })), archivedHidden: hidden }
+      if (!files.length) return both((archived ? "No archived files." : "No files yet. Create one with create_file.") + note, data)
+      return both(files.map((f) => `${f.id} — "${f.name}" · changed ${ago(f.updatedAt)} · ${fileUrl(f.id)}`).join("\n") + note, data)
+    },
+    true,
+    { files: z.array(z.object({ id: z.string(), name: z.string(), updatedAt: z.number(), url: z.string() })), archivedHidden: z.number() },
+  )
 
   tool(
     "create_file",
@@ -246,9 +266,26 @@ function createServer() {
     { name: z.string().min(1).describe("Human name, e.g. \"Desktop app audit\""), id: z.string().optional().describe("Slug id; generated from name if omitted") },
     ({ name, id }) => {
       const file = store.createFile({ name, id })
-      return text(`Created ${file.id}. ${fileUrl(file.id)}`)
+      return both(`Created ${file.id}. ${fileUrl(file.id)}`, { id: file.id, url: fileUrl(file.id) })
+    },
+    false,
+    { id: z.string(), url: z.string() },
+  )
+
+  tool(
+    "archive_file",
+    "Archive a file you no longer need, such as a scratch or test canvas. It disappears from list_files, search_images and the file switcher; nothing is deleted, and unarchive_file brings it back.",
+    { file: fileArg },
+    ({ file }) => {
+      store.archiveFile(file, true)
+      return text(`Archived ${file}. unarchive_file brings it back.`)
     },
   )
+
+  tool("unarchive_file", "Bring an archived file back into list_files, search and the switcher.", { file: fileArg }, ({ file }) => {
+    store.archiveFile(file, false)
+    return text(`Unarchived ${file}. ${fileUrl(file)}`)
+  })
 
   tool("rename_file", "Rename a file.", { file: fileArg, name: z.string().min(1) }, ({ file, name }) => {
     store.renameFile(file, name)
@@ -284,7 +321,7 @@ function createServer() {
 
   tool(
     "get_image",
-    "Get one image at up to 1800px, or a zoomed-in region of it. Optionally draws its comments on it. Also gives the path of the original file, e.g. to make an edited version.",
+    "Get one image at up to 1800px, or a zoomed-in region of it. Optionally draws its comments on it. Also gives a URL for the original file, e.g. to download it and make an edited version.",
     {
       file: fileArg,
       id: z.string(),
@@ -300,7 +337,9 @@ function createServer() {
       const out = await renderImage(file, image, { region, comments: list })
       const legend = out.legend.length ? `\nComments:\n${out.legend.join("\n")}` : ""
       const mime = getAsset(image.asset)?.mime ?? "image"
-      const original = `\nOriginal file (${mime}, ${image.width}×${image.height}, no extension): ${assetPath(image.asset, "full")}`
+      // The server's own path only means something to agents on the same machine.
+      const local = LOCAL ? `\n  Local path (no extension): ${assetPath(image.asset, "full")}` : ""
+      const original = `\nOriginal (${mime}, ${image.width}×${image.height}): ${PUBLIC_URL}/assets/${image.asset}${local}`
       return { content: [png(out.png), { type: "text", text: describeImage(image) + original + legend }] }
     },
     true,
@@ -353,7 +392,26 @@ function createServer() {
       const r = section ? store.docLayout(file).sections.get(section) : undefined
       const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
       const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
-      return text(`Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${scaleNotes(file, added, explicit)}${size}\n${fileUrl(file, section ?? added[0]?.id)}`)
+      const warning = scaleNotes(file, added, explicit)
+      const url = fileUrl(file, section ?? added[0]?.id)
+      return both(
+        `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warning ? `\n${warning}` : ""}${size}\n${url}`,
+        {
+          added: added.map((i) => imageData(file, i)),
+          skipped: skipped.map((s) => s.trim()),
+          warnings: warning ? [warning] : [],
+          section: section && r ? { id: section, bounds: rectData(r) } : null,
+          url,
+        },
+      )
+    },
+    false,
+    {
+      added: z.array(imageOut),
+      skipped: z.array(z.string()).describe("Sources that couldn't be read, with the reason"),
+      warnings: warningsOut,
+      section: z.object({ id: z.string(), bounds: rectOut }).nullable(),
+      url: z.string(),
     },
   )
 
@@ -424,7 +482,7 @@ function createServer() {
     "upsert_section",
     `Create a section, or update one by id. Sections lay out their images in a grid with \`columns\` columns, each as wide as its widest image. Images always show at their real size. The section grows to fit.
 Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.
-Updating: pass the id and only the fields to change; the rest stay as they are. A new place moves the section next to another one; x/y pins it at a fixed spot and drops its place. A placement that would make a loop is refused.`,
+Updating: pass the id and only the fields to change; the rest stay as they are. A new place moves the section next to another one; x/y pins it at a fixed spot and drops its place. When a section placed in a stack moves away, the section stacked below it takes its old slot, so "put X first" is one call; sections beside it (left/right) move with it. A placement that would make a loop is refused.`,
     {
       file: fileArg,
       id: z.string().optional().describe("Section slug; generated from the title if omitted"),
@@ -442,10 +500,13 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       const existed = input.id ? !!store.getSection(file, input.id) : false
       const section = store.upsertSection(file, input)
       const r = store.docLayout(file).sections.get(section.id)!
-      return text(
+      return both(
         `${existed ? "Updated" : "Created"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.w)}×${Math.round(r.h)}\n${fileUrl(file, section.id)}`,
+        { id: section.id, created: !existed, bounds: rectData(r), url: fileUrl(file, section.id) },
       )
     },
+    false,
+    { id: z.string(), created: z.boolean(), bounds: rectOut, url: z.string() },
   )
 
   tool(
@@ -469,7 +530,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
     },
     ({ query, tags, file, limit }) => {
       const results = store.searchImages({ text: query, tags, file, limit })
-      if (!results.length) return text("Nothing found.")
+      if (!results.length) return both("Nothing found.", { results: [] })
       // The same picture often sits in several files; list it once with the other places.
       const groups = new Map<string, typeof results>()
       for (const r of results) groups.set(r.image.asset, [...(groups.get(r.image.asset) ?? []), r])
@@ -479,9 +540,20 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
         if (rest.length) line += `\n      Same image also in: ${rest.map((r) => `${r.file}/${r.image.id}`).join(", ")}`
         return line
       })
-      return text(lines.join("\n"))
+      const data = [...groups.values()].map(([first, ...rest]) => ({
+        file: first!.file,
+        ...imageData(first!.file, first!.image),
+        createdAt: first!.image.createdAt,
+        alsoIn: rest.map((r) => ({ file: r.file, id: r.image.id })),
+      }))
+      return both(lines.join("\n"), { results: data })
     },
     true,
+    {
+      results: z.array(
+        imageOut.extend({ file: z.string(), createdAt: z.number(), alsoIn: z.array(z.object({ file: z.string(), id: z.string() })).describe("Copies of the same picture") }),
+      ),
+    },
   )
 
   tool(
@@ -502,11 +574,27 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       else if (status !== "all") list = list.filter((c) => c.status === status)
       if (image) list = list.filter((c) => c.anchor.image === image)
       if (section) list = list.filter((c) => c.anchor.image && images.get(c.anchor.image)?.section === section)
-      if (!list.length) return text(`No ${status === "all" ? "" : status + " "}comments.`)
+      const data = list.map((c) => ({ id: c.id, status: c.status, author: c.author.name, body: c.body, image: c.anchor.image, anchor: c.anchor, createdAt: c.createdAt, updatedAt: c.updatedAt }))
+      if (!list.length) return both(`No ${status === "all" ? "" : status + " "}comments.`, { comments: [] })
       const body = list.map((c) => describeComment(c, images, file)).join("\n\n")
       const open = list.filter((c) => c.status === "open").map((c) => c.id)
       if (markRead && open.length) store.setCommentStatus(file, open, "read")
-      return text(`${list.length} comments${markRead && open.length ? ` (${open.length} now marked read)` : ""}:\n\n${body}\n\nUse view_comments to see what they point at.`)
+      return both(`${list.length} comments${markRead && open.length ? ` (${open.length} now marked read)` : ""}:\n\n${body}\n\nUse view_comments to see what they point at.`, { comments: data })
+    },
+    false,
+    {
+      comments: z.array(
+        z.object({
+          id: z.string(),
+          status: z.enum(["open", "read", "addressed"]).describe("Status before this call marked open ones read"),
+          author: z.string(),
+          body: z.string(),
+          image: z.string().nullable(),
+          anchor: z.object({ image: z.string().nullable(), x: z.number(), y: z.number(), w: z.number().optional(), h: z.number().optional() }).describe("0–1 fractions of the image, or canvas units when image is null"),
+          createdAt: z.number(),
+          updatedAt: z.number(),
+        }),
+      ),
     },
   )
 

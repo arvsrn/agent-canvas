@@ -89,9 +89,13 @@ The person leaves comments in batches and then tells you to look. The loop:
 3. Do the work.
 4. `mark_comments` with `status: "addressed"` for each one you've handled. Leave the rest as "read". If the person edits a comment it goes back to "open".
 
-Some comments ask for things you can't do from the canvas, like changing the app's code, or are just reactions ("hm, feels empty"). Do what you can (a mockup or new screenshot next to the original is often a good answer; `get_image` gives the original file's path to edit), and leave the rest as "read" with a short note in your reply saying what's needed. Never handle a comment that's already "addressed" again.
+Some comments ask for things you can't do from the canvas, like changing the app's code, or are just reactions ("hm, feels empty"). Do what you can (a mockup or new screenshot next to the original is often a good answer; `get_image` gives the original file's URL to download and edit), and leave the rest as "read" with a short note in your reply saying what's needed. Never handle a comment that's already "addressed" again.
 
 There are no replies. Report what you did in the chat, not on the canvas. When a comment asks for a change to an image (e.g. a new screenshot after a fix), add the new image next to the old one or replace it, then mark the comment addressed.
+
+## Cleaning up
+
+Scratch and test canvases you made and no longer need: `archive_file`. It hides them from `list_files`, search and the switcher without deleting anything; `unarchive_file` brings one back. Don't archive files the person made or is still using.
 
 ## Storage
 

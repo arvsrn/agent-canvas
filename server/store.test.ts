@@ -73,3 +73,29 @@ describe("store", () => {
     expect(comments[0]?.anchor.image).toBe("renamed")
   })
 })
+
+describe("moving a section out of a stack", () => {
+  test("the section below takes its slot, side partners follow, and swapping with the next one works", () => {
+    store.createFile({ id: "stack", name: "Stack" })
+    store.upsertSection("stack", { id: "a", title: "A", x: 0, y: 0 })
+    store.upsertSection("stack", { id: "b", title: "B", place: { to: "a", side: "below" } })
+    store.upsertSection("stack", { id: "b-dark", title: "B dark", place: { to: "b", side: "right" } })
+    store.upsertSection("stack", { id: "c", title: "C", place: { to: "b", side: "below" } })
+
+    // Put b first: c closes up under a, b-dark stays beside b.
+    store.upsertSection("stack", { id: "b", place: { to: "a", side: "above" } })
+    const place = (id: string) => store.getSection("stack", id)!.place
+    expect(place("c")).toMatchObject({ to: "a", side: "below" })
+    expect(place("b-dark")).toMatchObject({ to: "b", side: "right" })
+
+    // Move c below its old child's slot without a loop error.
+    store.upsertSection("stack", { id: "d", title: "D", place: { to: "c", side: "below" } })
+    store.upsertSection("stack", { id: "c", place: { to: "d", side: "below" } })
+    expect(place("d")).toMatchObject({ to: "a", side: "below" })
+    expect(place("c")).toMatchObject({ to: "d", side: "below" })
+
+    // A pinned section keeps its stack when moved.
+    store.upsertSection("stack", { id: "a", x: 500, y: 500 })
+    expect(place("d")).toMatchObject({ to: "a", side: "below" })
+  })
+})

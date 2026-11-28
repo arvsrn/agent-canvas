@@ -89,8 +89,22 @@ const toComment = (r: Row): Comment => ({
 
 // ---------- files ----------
 
-export function listFiles(): FileMeta[] {
-  return (db.query("select * from files order by updated_at desc").all() as Row[]).map(toFile)
+/** Files people and agents work with. Archived files are left out unless asked for. */
+export function listFiles(opts: { archived?: boolean } = {}): FileMeta[] {
+  const where = opts.archived ? "archived_at is not null" : "archived_at is null"
+  return (db.query(`select * from files where ${where} order by updated_at desc`).all() as Row[]).map(toFile)
+}
+
+export function isArchived(id: string) {
+  const row = db.query("select archived_at from files where id = ?").get(id) as Row | null
+  return !!row?.archived_at
+}
+
+/** Hides a file from lists, search and the switcher. Its data stays; unarchiveFile brings it back. */
+export function archiveFile(id: string, archived = true) {
+  requireFile(id)
+  db.query("update files set archived_at = ? where id = ?").run(archived ? Date.now() : null, id)
+  emitFiles()
 }
 
 export function getFile(id: string): FileMeta | null {
@@ -102,6 +116,7 @@ export function requireFile(id: string): FileMeta {
   const file = getFile(id)
   if (!file) {
     const known = listFiles().map((f) => f.id)
+    if (known.length > 20) throw new UserError(`No file "${id}". Call list_files to see the files.`)
     throw new UserError(`No file "${id}". Files: ${known.length ? known.join(", ") : "none yet, call create_file"}.`)
   }
   return file
@@ -228,6 +243,8 @@ export function upsertSection(file: string, input: SectionInput): Section {
   }
 
   if (existing) {
+    const moving = input.place !== undefined || input.x !== undefined || input.y !== undefined
+    if (moving) closeGap(file, existing, place)
     if (input.place && wouldCycle(file, existing.id, input.place.to)) {
       throw new UserError(`Placing "${existing.id}" next to "${input.place.to}" would make a loop.`)
     }
@@ -274,6 +291,22 @@ export function upsertSection(file: string, input: SectionInput): Section {
   touch(file)
   emit(file, { t: "section", section })
   return section
+}
+
+/**
+ * A section moving out of a stack hands its old slot to the section stacked under (or over) it,
+ * so "put X first" is one call and the rest of the stack closes up. Sections beside it (left or
+ * right, like a dark-mode twin) keep following it. A section pinned at x/y keeps everything attached.
+ */
+function closeGap(file: string, moved: Section, next: Placement | null | undefined) {
+  const old = moved.place
+  if (!old || (next && next.to === old.to && next.side === old.side)) return
+  const attached = listSections(file).filter((s) => s.place?.to === moved.id)
+  const heir = attached.find((s) => s.place!.side === "below") ?? attached.find((s) => s.place!.side === "above")
+  if (!heir) return
+  const updated = { ...heir, place: { ...old }, updatedAt: Date.now() }
+  writeSection(file, updated)
+  emit(file, { t: "section", section: updated })
 }
 
 function wouldCycle(file: string, id: string, to: string) {
@@ -570,7 +603,7 @@ export function searchImages(query: { text?: string; tags?: string[]; file?: str
   const rows = (
     query.file
       ? db.query("select * from images where file = ? order by updated_at desc").all(query.file)
-      : db.query("select * from images order by updated_at desc").all()
+      : db.query("select i.* from images i join files f on f.id = i.file where f.archived_at is null order by i.updated_at desc").all()
   ) as Row[]
   const words = (query.text ?? "").toLowerCase().split(/\s+/).filter(Boolean)
   const results: { file: string; image: Image; score: number }[] = []

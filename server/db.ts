@@ -85,3 +85,4 @@ create table if not exists mcp_log (
 const columns = (table: string) => (db.query(`pragma table_info(${table})`).all() as { name: string }[]).map((c) => c.name)
 if (columns("sections").includes("cell_width")) db.exec("alter table sections drop column cell_width")
 if (!columns("assets").includes("scale")) db.exec("alter table assets add column scale real not null default 1")
+if (!columns("files").includes("archived_at")) db.exec("alter table files add column archived_at integer")
