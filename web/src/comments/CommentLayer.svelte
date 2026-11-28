@@ -89,7 +89,7 @@
     const minSize = (CLUSTER_RADIUS * 6) / view.camera.scale
     const w = Math.max(rect.w, minSize)
     const h = Math.max(rect.h, minSize)
-    fitRect({ x: rect.x + rect.w / 2 - w / 2 - pad, y: rect.y + rect.h / 2 - h / 2 - pad, w: w + pad * 2, h: h + pad * 2 }, 8)
+    fitRect({ x: rect.x + rect.w / 2 - w / 2 - pad, y: rect.y + rect.h / 2 - h / 2 - pad, w: w + pad * 2, h: h + pad * 2 }, 8, true)
   }
 
   function authors(cluster: Cluster) {

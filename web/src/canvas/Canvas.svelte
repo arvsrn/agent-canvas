@@ -239,22 +239,15 @@
 
   // ---------- wheel ----------
 
+  // Same as Runic: ctrl (pinch), cmd or scroll-to-zoom zooms at the cursor, anything else pans.
   function onWheel(e: WheelEvent) {
     e.preventDefault()
     const p = local(e)
     if (e.ctrlKey || e.metaKey || prefs.scrollToZoom) {
-      const pinch = e.ctrlKey && !e.metaKey && e.deltaMode === 0 && Math.abs(e.deltaY) < 50
-      const unit = e.deltaMode === 1 ? 16 : 1
-      setCamera(scaleAt(view.camera, p.x, p.y, zoomFactor(e.deltaY * unit, pinch, prefs.invertZoom)))
+      setCamera(scaleAt(view.camera, p.x, p.y, zoomFactor(e.deltaY, e.ctrlKey, prefs.invertZoom)))
       return
     }
-    let dx = e.deltaX
-    let dy = e.deltaY
-    if (e.shiftKey && dx === 0) {
-      dx = dy
-      dy = 0
-    }
-    setCamera(wheelPan(view.camera, dx, dy, e.deltaMode))
+    setCamera(wheelPan(view.camera, e.deltaX, e.deltaY, e.deltaMode))
   }
 
   // Safari pinch

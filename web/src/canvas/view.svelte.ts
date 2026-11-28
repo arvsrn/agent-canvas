@@ -1,6 +1,16 @@
 import { LABEL_SPACE, type Rect } from "../../../shared/layout"
 import { doc } from "../lib/doc.svelte"
-import { type Camera, clamp, fit, MAX_ZOOM, MIN_ZOOM, nextStep, scaleAt } from "./camera"
+import {
+  type Camera,
+  type EaseKind,
+  fit,
+  MAX_ZOOM,
+  scaleAbout,
+  scaleAt,
+  stepCamera,
+  stepZoomScale,
+  VIEWPORT_PADDING,
+} from "./camera"
 
 export const view = $state({
   camera: { x: 0, y: 0, scale: 1 } as Camera,
@@ -10,73 +20,67 @@ export const view = $state({
 
 let animation = 0
 
+const dpr = () => window.devicePixelRatio || 1
+
+/** Replace the camera immediately. User input, keyboard zoom and fits use this, as in Runic. */
 export function setCamera(camera: Camera) {
   cancelAnimationFrame(animation)
   view.camera = camera
   save()
 }
 
-export function animateTo(target: Camera, duration = 260) {
+/** Ease toward `target` one Runic lerp step per frame. User input never calls this. */
+export function easeTo(target: Camera, kind: EaseKind = "coupled") {
   cancelAnimationFrame(animation)
-  const from = { ...view.camera }
-  const start = performance.now()
-  const ease = (t: number) => 1 - (1 - t) ** 3
-  // Interpolate scale in log space so zooms feel even.
   const step = () => {
-    const t = Math.min(1, (performance.now() - start) / duration)
-    const k = ease(t)
-    const scale = Math.exp(Math.log(from.scale) + (Math.log(target.scale) - Math.log(from.scale)) * k)
-    // Keep the world point under the screen centre moving on a straight line.
-    const cx = view.width / 2
-    const cy = view.height / 2
-    const fromWorld = { x: (cx - from.x) / from.scale, y: (cy - from.y) / from.scale }
-    const toWorld = { x: (cx - target.x) / target.scale, y: (cy - target.y) / target.scale }
-    const wx = fromWorld.x + (toWorld.x - fromWorld.x) * k
-    const wy = fromWorld.y + (toWorld.y - fromWorld.y) * k
-    view.camera = { scale, x: cx - wx * scale, y: cy - wy * scale }
-    if (t < 1) animation = requestAnimationFrame(step)
-    else save()
+    const next = stepCamera(view.camera, target, kind)
+    view.camera = next.state
+    if (next.settled) save()
+    else animation = requestAnimationFrame(step)
   }
   animation = requestAnimationFrame(step)
 }
+
+const center = () => ({ x: view.width / 2, y: view.height / 2 })
 
 export function zoomAround(factor: number, sx = view.width / 2, sy = view.height / 2) {
   setCamera(scaleAt(view.camera, sx, sy, factor))
 }
 
+/** Zoom to an exact scale about the viewport centre. At 100% the pan lands on the device-pixel grid. */
 export function zoomTo(scale: number) {
-  const target = scaleAt(view.camera, view.width / 2, view.height / 2, clamp(scale, MIN_ZOOM, MAX_ZOOM) / view.camera.scale)
-  animateTo(target, 180)
+  setCamera(scaleAbout(view.camera, scale, center(), dpr()))
 }
 
+/** Step through Runic's zoom levels: 2, 3, 6, 13, 25, 50, 100, 200, 400… percent. */
 export function zoomStep(dir: 1 | -1) {
-  zoomTo(nextStep(view.camera.scale, dir))
+  zoomTo(stepZoomScale(view.camera.scale, dir))
 }
 
-export function fitRect(rect: Rect, maxScale = 1, animate = true) {
+export function fitRect(rect: Rect, maxScale = MAX_ZOOM, smooth = false) {
   if (!view.width || !view.height) return
-  const target = fit(rect, view.width, view.height, 80, maxScale)
-  if (animate) animateTo(target)
+  const target = fit(rect, view.width, view.height, VIEWPORT_PADDING, maxScale)
+  if (smooth) easeTo(target, "coupled")
   else setCamera(target)
 }
 
-export function fitAll(animate = true) {
+export function fitAll() {
   const bounds = doc.layout.bounds
-  if (bounds) fitRect(bounds, 1, animate)
+  if (bounds) fitRect(bounds)
   else setCamera({ x: view.width / 2, y: view.height / 2, scale: 1 })
 }
 
-/** Fit an image (with its title) or a section by id. */
-export function focus(id: string, animate = true) {
+/** Fit an image (with its title) or a section by id. Capped so small images don't open at 800%. */
+export function focus(id: string) {
   const lay = doc.layout
   const image = lay.images.get(id)
   if (image) {
-    fitRect({ x: image.x, y: image.y - LABEL_SPACE, w: image.w, h: image.h + LABEL_SPACE }, 4, animate)
+    fitRect({ x: image.x, y: image.y - LABEL_SPACE, w: image.w, h: image.h + LABEL_SPACE }, 2)
     return true
   }
   const section = lay.sections.get(id)
   if (section) {
-    fitRect(section, 1, animate)
+    fitRect(section, 1)
     return true
   }
   return false

@@ -44,11 +44,11 @@
     const params = new URLSearchParams(location.search)
     const target = params.get("focus")
     requestAnimationFrame(() => {
-      if (target && focus(target, false)) {
+      if (target && focus(target)) {
         history.replaceState(null, "", location.pathname)
         return
       }
-      if (!restore(doc.file!.id)) fitAll(false)
+      if (!restore(doc.file!.id)) fitAll()
     })
   })
 
