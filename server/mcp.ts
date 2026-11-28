@@ -26,10 +26,6 @@ Putting images up: list_files (reuse a file that fits the work) or create_file, 
 - To change a section, call upsert_section with its id and only the fields to change (a new place or x/y moves it). move_images reorders images or moves them between sections.
 - The person comments by clicking (point) or dragging (area) on the canvas. list_comments shows what isn't addressed yet (and marks open ones read), view_comments shows what each points at, and mark_comments "addressed" records what you've acted on. Comments you can't act on from here stay "read"; say why in your reply.
 - Use view to look at the canvas yourself before telling the person it is ready.
-- Link the person to the canvas with the url returned by tools.place\` (right/below of another section). Leave unrelated groups far apart.
-- One canvas unit is one CSS pixel. Images show at their real size: a 2x screenshot takes half its pixel width. The density is read from PNG files that record it (macOS screenshots do); otherwise pass scale.
-- The person comments by clicking (point) or dragging (area) on the canvas. Call list_comments to read feedback, view_comments to see what each comment points at, and mark_comments with "addressed" once you have acted on one.
-- Use view to look at the canvas yourself before telling the person it is ready.
 - Link the person to the canvas with the url returned by tools.`
 
 const sideSchema = z.enum(["right", "below", "left", "above"])
