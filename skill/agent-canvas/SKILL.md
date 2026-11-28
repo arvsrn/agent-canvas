@@ -64,9 +64,12 @@ Section titles follow the same rules: "Dialogs, light mode", "Round 2, icon opti
 - One section per group the person will want to compare: one screen's states, one round of options, one theme.
 - `columns`: how many images side by side. 2–3 for full-window screenshots (light and dark sections sit side by side, so keep each narrow), 4–8 for small things (toasts, icons).
 - Images always show at their real size. One canvas unit is one CSS pixel, so a 2x screenshot takes half its pixel width. The density is read from PNGs that record it (macOS screenshots do). For other images, pass `scale` (e.g. `2` for a retina screenshot saved without DPI info).
+- Density is only read from PNGs; JPEG DPI is ignored.
+- Very large images (posters, photos, maps) show at full size and dwarf everything else. Pass a higher `scale` to show them smaller (12000 px wide at `scale: 5` shows 2400 units wide); zooming in still shows full resolution.
 - Screenshots from the same display must all get the same `scale`, even when only some of the files record it; otherwise one of a light/dark pair shows twice as big as the other. `add_images` warns when this happens; fix it with `update_images`.
 - Place related sections next to each other with `place: { to: "<other section>", side: "right" | "below" | "left" | "above" }`. Placed sections follow the one they're attached to when it grows. Light/dark pairs side by side; successive rounds below each other.
-- Put unrelated groups far apart (absolute x/y, a few thousand units away), so they read as separate areas.
+- Put unrelated groups far apart so they read as separate areas: `place` with a big gap (`place: { to: "settings", side: "below", gap: 1500 }`) follows the real size of the other section, so you don't have to guess coordinates.
+- Titles are cut to the image's width when zoomed out. Small images (icons, avatars) only fit a few words: "Avatar 12", "Option 3, nib, navy".
 - To change a section later, call `upsert_section` with its id and only the fields that change. A new `place` or `x`/`y` moves it; title, columns and gap stay unless you pass them. `move_images` reorders images or moves them to another section.
 
 ## Looking at the canvas

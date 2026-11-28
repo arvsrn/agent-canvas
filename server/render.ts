@@ -91,7 +91,9 @@ export async function renderView(file: string, target: ViewTarget, opts: { width
     if (size < 8) continue
     // The id helps when there's room; otherwise the title matters more.
     const full = `${image.title}  [${id}]`
-    const room = Math.max(r.w * scale, 80)
+    // Cut to the image's own width, like the app, so captions never run into the next image.
+    const room = r.w * scale
+    if (room < 24) continue
     const label = esc(truncate(full, room, size) === full ? full : truncate(image.title, room, size))
     over.push(`<text x="${sx(r.x)}" y="${sy(r.y) - 6}" font-size="${size}" fill="#555">${label}</text>`)
   }
