@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import sharp from "sharp"
 import { DATA_DIR } from "./db"
-import { handleMcp } from "./mcp"
+import { fileUrl, handleMcp } from "./mcp"
 
 const dir = DATA_DIR
 
@@ -74,5 +74,15 @@ describe("structured results", () => {
     const structured = tools.filter((t) => t.outputSchema)
     expect(structured.length).toBeGreaterThan(5)
     for (const t of structured) expect(Object.keys(t.outputSchema!.properties)).toContain("summary")
+  })
+})
+
+describe("links", () => {
+  test("say whether they point at an image or a section", () => {
+    expect(fileUrl("f", { image: "a" })).toEndWith("/f/f?image=a&focus=a")
+    expect(fileUrl("f", { section: "s" })).toEndWith("/f/f?section=s&focus=s")
+    // The old ?focus= would land on the image, so a section sharing an image's id leaves it off.
+    expect(fileUrl("f", { section: "s" }, { imageExists: () => true })).toEndWith("/f/f?section=s")
+    expect(fileUrl("f")).toEndWith("/f/f")
   })
 })

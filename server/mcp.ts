@@ -50,15 +50,31 @@ const both = (t: string, data: Record<string, unknown>): Result => ({ content: [
 const warningsOut = z.array(z.string()).describe("Things to check, e.g. scale mismatches")
 const imageOut = z.object({ id: z.string(), title: z.string(), section: z.string().nullable(), width: z.number(), height: z.number(), scale: z.number(), url: z.string() })
 const rectOut = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })
-const imageData = (file: string, i: Image) => ({ id: i.id, title: i.title, section: i.section, width: i.width, height: i.height, scale: i.scale, url: fileUrl(file, i.id) })
+const imageData = (file: string, i: Image) => ({ id: i.id, title: i.title, section: i.section, width: i.width, height: i.height, scale: i.scale, url: imageUrl(file, i.id) })
 const rectData = (r: { x: number; y: number; w: number; h: number }) => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 const png = (buf: Buffer): Content => ({ type: "image", data: buf.toString("base64"), mimeType: "image/png" })
 
-export const fileUrl = (file: string, focus?: string) =>
-  `${PUBLIC_URL}/f/${encodeURIComponent(file)}${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`
+export type LinkTarget = { image: string } | { section: string }
 
-/** ?focus= picks an image before a section, so a section sharing an image's id links to the whole file. */
-const sectionUrl = (file: string, id: string) => (store.getImage(file, id) ? fileUrl(file) : fileUrl(file, id))
+/**
+ * Until the web app reads ?image= and ?section=, links also carry the old ?focus=, which zooms to an
+ * image before a section; it's left off a section link when an image has the same id. Set to false
+ * once App.svelte reads the new parameters.
+ */
+const LEGACY_FOCUS = true
+
+/** A link to a file, zoomed to one image or section when given. */
+export function fileUrl(file: string, target?: LinkTarget, opts: { imageExists?: (id: string) => boolean } = {}) {
+  const base = `${PUBLIC_URL}/f/${encodeURIComponent(file)}`
+  if (!target) return base
+  const [kind, id] = "image" in target ? ["image", target.image] : ["section", target.section]
+  const params = new URLSearchParams({ [kind]: id })
+  if (LEGACY_FOCUS && (kind === "image" || !opts.imageExists?.(id))) params.set("focus", id)
+  return `${base}?${params}`
+}
+
+const sectionUrl = (file: string, id: string) => fileUrl(file, { section: id }, { imageExists: (i) => !!store.getImage(file, i) })
+const imageUrl = (file: string, id: string) => fileUrl(file, { image: id })
 
 function ago(ts: number) {
   const s = Math.round((Date.now() - ts) / 1000)
@@ -478,7 +494,7 @@ function createServer() {
       const size = r ? `\nSection ${section} is now ${Math.round(r.w)}×${Math.round(r.h)} at ${Math.round(r.x)},${Math.round(r.y)}.` : ""
       const skipNote = skipped.length ? `\nNot added (${skipped.length}):\n${skipped.join("\n")}` : ""
       const warnings = [scaleNotes(file, added, explicit), ...(section ? widthNotes(file, section, added.map((i) => i.id)) : [])].filter(Boolean)
-      const url = section ? sectionUrl(file, section) : fileUrl(file, added[0]?.id)
+      const url = section ? sectionUrl(file, section) : added[0] ? imageUrl(file, added[0].id) : fileUrl(file)
       return both(
         `Added ${added.length} image${added.length === 1 ? "" : "s"}${section ? ` to ${section}` : ""}:\n${added.map((i) => `  ${describeImage(i)}`).join("\n")}${skipNote}${warnings.map((w) => `\n${w}`).join("")}${size}\n${url}\n${NEXT_VIEW}`,
         {
@@ -551,7 +567,7 @@ function createServer() {
         ...changed.map((s) => `  ${s}: ${ordered(s).join(", ") || "(empty)"}`),
       ]
       const warnings = section ? widthNotes(file, section, ids) : []
-      const url = section ? sectionUrl(file, section) : fileUrl(file, ids[0])
+      const url = section ? sectionUrl(file, section) : imageUrl(file, ids[0]!)
       return both(`Moved ${ids.length}. New order:\n${lines.join("\n")}${warnings.map((w) => `\n${w}`).join("")}\n${url}\n${NEXT_VIEW}`, {
         sections: changed.map((s) => ({ id: s, images: ordered(s) })),
         warnings,
@@ -630,7 +646,7 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       for (const r of results) groups.set(r.image.asset, [...(groups.get(r.image.asset) ?? []), r])
       const lines = [...groups.values()].map(([first, ...rest]) => {
         const where = [first!.image.section ? `in ${first!.image.section}` : "loose", `added ${ago(first!.image.createdAt)}`].join(" · ")
-        let line = `${first!.file}/${describeImage(first!.image, where)}\n      ${fileUrl(first!.file, first!.image.id)}`
+        let line = `${first!.file}/${describeImage(first!.image, where)}\n      ${imageUrl(first!.file, first!.image.id)}`
         if (rest.length) line += `\n      Same image also in: ${rest.map((r) => `${r.file}/${r.image.id}`).join(", ")}`
         return line
       })

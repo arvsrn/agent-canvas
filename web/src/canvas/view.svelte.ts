@@ -85,15 +85,18 @@ export function fitAll() {
   else setCamera({ x: view.width / 2, y: view.height / 2, scale: 1 })
 }
 
-/** Fit an image (with its title) or a section by id. Capped so small images don't open at 800%. */
-export function focus(id: string) {
+/**
+ * Fit an image (with its title) or a section by id. Capped so small images don't open at 800%.
+ * Sections and images have separate ids, so pass the kind when known; without it an image wins.
+ */
+export function focus(id: string, kind?: "image" | "section") {
   const lay = doc.layout
-  const image = lay.images.get(id)
+  const image = kind === "section" ? undefined : lay.images.get(id)
   if (image) {
     fitRect({ x: image.x, y: image.y - LABEL_SPACE, w: image.w, h: image.h + LABEL_SPACE }, 2)
     return true
   }
-  const section = lay.sections.get(id)
+  const section = kind === "image" ? undefined : lay.sections.get(id)
   if (section) {
     fitRect(section, 1)
     return true

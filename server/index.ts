@@ -61,7 +61,7 @@ async function upload(req: Request, file: string) {
     ],
     { section: field("section"), index: num("index"), after: field("after"), before: field("before") },
   )
-  return json({ image, url: fileUrl(file, image!.id) })
+  return json({ image, url: fileUrl(file, { image: image!.id }) })
 }
 
 const server = Bun.serve<Conn>({
