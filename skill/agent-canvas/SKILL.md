@@ -38,7 +38,7 @@ The title is the only text the person sees under each image at a glance, so it m
 - Plain words, nouns first, comma-separated details. No sentences, no "Showcasing…", "Beautiful…", "This image shows…", no emoji, no marketing words.
 - Every detail that makes this image different from its neighbours belongs in the title. If two images would get the same title, the titles are missing something.
 - Put what sets the image apart from its neighbours first, and keep titles under about 60 characters. The person mostly sees the canvas zoomed out, where titles are cut to the image's width: "Option 3, notebook with orange bookmark" survives the cut, "Inkwell app icon concept featuring a notebook…" doesn't.
-- Number options the person will pick from ("Option 1, …"), so "options 2 and 5" in chat maps to images.
+- Number options the person will pick from ("Option 1, …"), so "options 2 and 5" in chat maps to images. Keep the numbers unique across rounds: a later round continues the count (7, 8, …) or names its parent ("2A, 2B, 5A"), so "option 2" never means two images.
 
 Descriptions are optional. Add one only when there's something important that doesn't fit in the title (how to reproduce the state, what changed since the last round). One or two short plain sentences.
 
