@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { anchorRect, type Rect } from "../../../shared/layout"
+  import { anchorRect, union, type Rect } from "../../../shared/layout"
   import type { Comment } from "../../../shared/types"
   import { worldToScreen, view, fitRect } from "../canvas/view.svelte"
   import { doc } from "../lib/doc.svelte"
@@ -106,17 +106,7 @@
 
   function openCluster(cluster: Cluster) {
     let rect: Rect | null = null
-    for (const item of cluster.items) {
-      const r = item.rect
-      rect = rect
-        ? {
-            x: Math.min(rect.x, r.x),
-            y: Math.min(rect.y, r.y),
-            w: Math.max(rect.x + rect.w, r.x + r.w) - Math.min(rect.x, r.x),
-            h: Math.max(rect.y + rect.h, r.y + r.h) - Math.min(rect.y, r.y),
-          }
-        : { ...r }
-    }
+    for (const item of cluster.items) rect = union(rect, item.rect)
     if (!rect) return
     const pad = 60 / view.camera.scale
     const minSize = (CLUSTER_RADIUS * 6) / view.camera.scale

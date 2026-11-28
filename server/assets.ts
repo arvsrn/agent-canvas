@@ -3,11 +3,8 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { ASSET_DIR, db } from "./db"
 
-export const TIERS = [256, 1024] as const
-/** Square thumbnails for the client's texture atlases: the image stretched to fill a size×size square. */
-export const SQUARES = [32, 128, 512] as const
-export type Square = (typeof SQUARES)[number]
-export type Tier = (typeof TIERS)[number] | "full"
+export { SQUARES, TIERS, type Square, type Tier } from "../shared/assets"
+import { SQUARES, TIERS, type Square, type Tier } from "../shared/assets"
 
 export type Asset = { hash: string; width: number; height: number; mime: string; scale: number }
 

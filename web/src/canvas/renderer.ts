@@ -1,5 +1,8 @@
-import { assetHashes, type Scene } from "./scene"
+import { SQUARES, tierFor } from "../../../shared/assets"
+import { Atlas, nearest } from "./atlas"
 import type { Camera } from "./camera"
+import { assetHashes, type Scene } from "./scene"
+import { ATLAS_WGSL, FLAT_WGSL, GRID_WGSL, IMAGE_WGSL, MIP_WGSL, RECT_WGSL } from "./shaders"
 
 export type RGBA = [number, number, number, number]
 
@@ -34,181 +37,6 @@ export type Stats = {
   loading: number
 }
 
-const VIEW_WGSL = /* wgsl */ `
-struct View {
-  size: vec2f,
-  offset: vec2f,
-  scale: f32,
-  dpr: f32,
-  grid: f32,
-  _pad: f32,
-  gridColor: vec4f,
-}
-@group(0) @binding(0) var<uniform> view: View;
-
-fn toClip(p: vec2f) -> vec4f {
-  return vec4f(p.x / view.size.x * 2.0 - 1.0, 1.0 - p.y / view.size.y * 2.0, 0.0, 1.0);
-}
-
-const CORNERS = array<vec2f, 6>(vec2f(0, 0), vec2f(1, 0), vec2f(0, 1), vec2f(0, 1), vec2f(1, 0), vec2f(1, 1));
-`
-
-const RECT_WGSL = VIEW_WGSL + /* wgsl */ `
-struct VOut {
-  @builtin(position) pos: vec4f,
-  @location(0) local: vec2f,
-  @location(1) half: vec2f,
-  @location(2) fill: vec4f,
-  @location(3) stroke: vec4f,
-  @location(4) params: vec2f,
-}
-
-@vertex fn vs(
-  @builtin(vertex_index) vi: u32,
-  @location(0) rect: vec4f,
-  @location(1) fill: vec4f,
-  @location(2) stroke: vec4f,
-  @location(3) params: vec2f,
-) -> VOut {
-  let c = CORNERS[vi];
-  let p0 = rect.xy * view.scale + view.offset;
-  let half = rect.zw * view.scale * 0.5;
-  let local = (c * 2.0 - 1.0) * (half + vec2f(1.0));
-  var out: VOut;
-  out.pos = toClip(p0 + half + local);
-  out.local = local;
-  out.half = half;
-  out.fill = fill;
-  out.stroke = stroke;
-  out.params = params * view.dpr;
-  return out;
-}
-
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
-  let r = min(in.params.x, min(in.half.x, in.half.y));
-  let q = abs(in.local) - in.half + vec2f(r);
-  let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
-  let coverage = clamp(0.5 - d, 0.0, 1.0);
-  var color = in.fill;
-  if (in.params.y > 0.0) {
-    let inner = clamp(0.5 - (d + in.params.y), 0.0, 1.0);
-    color = mix(in.stroke, in.fill, inner);
-  }
-  return vec4f(color.rgb * color.a, color.a) * coverage;
-}
-`
-
-/** Solid placeholders: just a rect and the colour from the view uniform's spare slot. */
-const FLAT_WGSL = VIEW_WGSL + /* wgsl */ `
-@group(0) @binding(1) var<uniform> flat: vec4f;
-
-@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) rect: vec4f) -> @builtin(position) vec4f {
-  let p0 = round(rect.xy * view.scale + view.offset);
-  let p1 = max(round((rect.xy + rect.zw) * view.scale + view.offset), p0 + vec2f(1.0));
-  return toClip(mix(p0, p1, CORNERS[vi]));
-}
-
-@fragment fn fs() -> @location(0) vec4f {
-  return vec4f(flat.rgb * flat.a, flat.a);
-}
-`
-
-/**
- * Thumbnails from an atlas page. Each slot is a square holding the whole image stretched to fit,
- * so one instance is a rect plus a slot. The level of detail is picked per instance and the UVs
- * clamped inside the slot so neighbours never bleed in, at any mip level.
- */
-const ATLAS_WGSL = VIEW_WGSL + /* wgsl */ `
-@group(1) @binding(0) var tex: texture_2d<f32>;
-@group(1) @binding(1) var samp: sampler;
-
-struct VOut {
-  @builtin(position) pos: vec4f,
-  @location(0) uv: vec2f,
-  @location(1) @interpolate(flat) box: vec4f,
-  @location(2) @interpolate(flat) lod: f32,
-}
-
-// slot: u0, v0, size in uv, size in texels
-@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) rect: vec4f, @location(1) slot: vec4f) -> VOut {
-  let c = CORNERS[vi];
-  let p0 = round(rect.xy * view.scale + view.offset);
-  let p1 = max(round((rect.xy + rect.zw) * view.scale + view.offset), p0 + vec2f(1.0));
-  let px = p1 - p0;
-  let texels = abs(slot.w);
-  let lod = select(0.0, clamp(log2(max(texels / px.x, texels / px.y)), 0.0, log2(texels)), slot.w > 0.0);
-  let inset = 0.5 * exp2(ceil(lod)) * slot.z / texels;
-  var out: VOut;
-  out.pos = toClip(mix(p0, p1, c));
-  out.uv = slot.xy + c * slot.z;
-  out.box = vec4f(slot.xy + vec2f(inset), slot.xy + vec2f(slot.z - inset));
-  out.lod = lod;
-  return out;
-}
-
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
-  return textureSampleLevel(tex, samp, clamp(in.uv, in.box.xy, in.box.zw), in.lod);
-}
-`
-
-const IMAGE_WGSL = VIEW_WGSL + /* wgsl */ `
-@group(1) @binding(0) var tex: texture_2d<f32>;
-@group(1) @binding(1) var samp: sampler;
-
-struct VOut {
-  @builtin(position) pos: vec4f,
-  @location(0) uv: vec2f,
-}
-
-@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) rect: vec4f) -> VOut {
-  let c = CORNERS[vi];
-  let p0 = round(rect.xy * view.scale + view.offset);
-  let p1 = round((rect.xy + rect.zw) * view.scale + view.offset);
-  var out: VOut;
-  out.pos = toClip(mix(p0, max(p1, p0 + vec2f(1.0)), c));
-  out.uv = c;
-  return out;
-}
-
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
-  return textureSample(tex, samp, in.uv);
-}
-`
-
-const GRID_WGSL = VIEW_WGSL + /* wgsl */ `
-@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
-  let p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
-  return vec4f(p[vi], 0.0, 1.0);
-}
-
-// Each line starts at its grid position rounded to a device pixel (the same snap as image
-// edges) and is exactly one CSS pixel wide, so it never thickens or thins as the camera moves.
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let px = floor(pos.xy);
-  let width = max(1.0, round(view.dpr));
-  let k = floor((px + 0.5 - view.offset) / view.scale);
-  let d = px - round(k * view.scale + view.offset);
-  let on = (d.x >= 0.0 && d.x < width) || (d.y >= 0.0 && d.y < width);
-  let a = view.gridColor.a * select(0.0, 1.0, on) * view.grid;
-  return vec4f(view.gridColor.rgb * a, a);
-}
-`
-
-/** 2×2 box filter from the level above. Drawn with a viewport, so it can fill one atlas slot. */
-const MIP_WGSL = /* wgsl */ `
-@group(0) @binding(0) var src: texture_2d<f32>;
-@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
-  let p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
-  return vec4f(p[vi], 0.0, 1.0);
-}
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let m = vec2i(textureDimensions(src)) - 1;
-  let p = vec2i(pos.xy) * 2;
-  return (textureLoad(src, min(p, m), 0) + textureLoad(src, min(p + vec2i(1, 0), m), 0) +
-    textureLoad(src, min(p + vec2i(0, 1), m), 0) + textureLoad(src, min(p + vec2i(1, 1), m), 0)) * 0.25;
-}
-`
-
 const BLEND: GPUBlendState = {
   color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
   alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
@@ -222,90 +50,21 @@ const PAGE = 2048
  * squares. Bigger images get their own texture. Pages are made as needed, up to `pages`.
  */
 const LEVELS = [
-  { slot: 32, max: 40, pages: 4, mip: false },
-  { slot: 128, max: 160, pages: 4, mip: true },
-  { slot: 512, max: 640, pages: 3, mip: true },
+  { slot: SQUARES[0], max: 40, pages: 4, mip: false },
+  { slot: SQUARES[1], max: 160, pages: 4, mip: true },
+  { slot: SQUARES[2], max: 640, pages: 3, mip: true },
 ] as const
+const CHOICE_PLACEHOLDER = -1
+const CHOICE_DEDICATED = -2
+const PAGE_SHIFT = 20
+const SLOT_MASK = (1 << PAGE_SHIFT) - 1
 const DEDICATED = LEVELS.length
 const DEDICATED_BUDGET = 192 * 1024 * 1024
 const BATCH = [96, 32, 8]
 const MAX_BATCHES = 6
 const MAX_DEDICATED_LOADS = 4
 
-/** Server keeps 256px and 1024px copies next to the original. */
-export function tierFor(width: number, want: number) {
-  if (want <= 256 && width > 256) return 256
-  if (want <= 1024 && width > 1024) return 1024
-  return width
-}
-
 type Page = { texture: GPUTexture; bind: GPUBindGroup; levels: GPUTextureView[]; sources: GPUBindGroup[] }
-
-class Atlas {
-  readonly perRow: number
-  readonly perPage: number
-  readonly levels: number
-  readonly pages: Page[] = []
-  readonly owner: Int32Array
-  readonly used: Uint32Array
-  readonly free: number[] = []
-  /** Frame until which new loads at this level wait, after it ran out of room. */
-  fullUntil = 0
-
-  constructor(
-    readonly slot: number,
-    readonly maxPages: number,
-    mip: boolean,
-    readonly makePage: (levels: number) => Page,
-  ) {
-    this.perRow = PAGE / slot
-    this.perPage = this.perRow * this.perRow
-    this.levels = mip ? Math.log2(slot) + 1 : 1
-    this.owner = new Int32Array(this.perPage * maxPages).fill(-1)
-    this.used = new Uint32Array(this.perPage * maxPages)
-  }
-
-  get bytes() {
-    return this.pages.length * PAGE * PAGE * 4 * (this.levels > 1 ? 4 / 3 : 1)
-  }
-
-  clear() {
-    for (const p of this.pages) p.texture.destroy()
-    this.pages.length = 0
-    this.owner.fill(-1)
-    this.used.fill(0)
-    this.free.length = 0
-    this.fullUntil = 0
-  }
-
-  /** A free slot, making a page or evicting the least recently drawn slots if needed. -1 when everything is on screen. */
-  alloc(frame: number, evicted: (asset: number) => void): number {
-    if (!this.free.length) {
-      if (this.pages.length < this.maxPages) {
-        const base = this.pages.length * this.perPage
-        this.pages.push(this.makePage(this.levels))
-        for (let s = this.perPage - 1; s >= 0; s--) this.free.push(base + s)
-      } else {
-        const stale: number[] = []
-        for (let s = 0; s < this.owner.length; s++) if (this.owner[s]! >= 0 && this.used[s]! + 1 < frame) stale.push(s)
-        stale.sort((a, b) => this.used[a]! - this.used[b]!)
-        const n = Math.min(stale.length, Math.max(1, this.owner.length >> 4))
-        for (let k = 0; k < n; k++) {
-          const s = stale[k]!
-          evicted(this.owner[s]!)
-          this.owner[s] = -1
-          this.free.push(s)
-        }
-      }
-    }
-    return this.free.pop() ?? -1
-  }
-
-  origin(slot: number) {
-    const i = slot % this.perPage
-    return { page: Math.floor(slot / this.perPage), x: (i % this.perRow) * this.slot, y: Math.floor(i / this.perRow) * this.slot }
-  }
-}
 
 type Dedicated = { tier: number; texture: GPUTexture; bind: GPUBindGroup; bytes: number; used: number }
 
@@ -333,7 +92,7 @@ export class Renderer {
   #nearest: GPUSampler
   #linear: GPUSampler
 
-  #atlases: Atlas[]
+  #atlases: Atlas<Page>[]
   /** Per asset: the atlas slot at each level (-1 when absent). */
   #slots: Int32Array[] = LEVELS.map(() => new Int32Array(0))
   #dedicated: (Dedicated | undefined)[] = []
@@ -462,7 +221,9 @@ export class Renderer {
     this.#nearest = device.createSampler({ magFilter: "nearest", minFilter: "linear", mipmapFilter: "linear" })
     this.#linear = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
 
-    this.#atlases = LEVELS.map((l) => new Atlas(l.slot, l.pages, l.mip, (levels) => this.#makePage(levels)))
+    this.#atlases = LEVELS.map(
+      (l) => new Atlas(PAGE, l.slot, l.pages, l.mip, (levels) => this.#makePage(levels), (p) => p.texture.destroy()),
+    )
   }
 
   #makePage(levels: number): Page {
@@ -634,33 +395,33 @@ export class Renderer {
       }
 
       // Best available source: the wanted one, else the sharpest other one we have.
-      let picked = -1
+      let picked = CHOICE_PLACEHOLDER
       if (level === DEDICATED || (level === LEVELS.length - 1 && !has)) {
         const d = this.#dedicated[asset]
         if (d) {
           d.used = frameNo
           dedicatedDraws.push(d)
-          picked = -2
+          picked = CHOICE_DEDICATED
         }
       }
-      if (picked === -1) {
+      if (picked === CHOICE_PLACEHOLDER) {
         const from = level === DEDICATED ? LEVELS.length - 1 : level
-        for (let l = from; l >= 0 && picked === -1; l--) picked = this.#pick(l, asset, frameNo, pageBase)
-        for (let l = from + 1; l < LEVELS.length && picked === -1; l++) picked = this.#pick(l, asset, frameNo, pageBase)
-        if (picked === -1) {
+        for (let l = from; l >= 0 && picked === CHOICE_PLACEHOLDER; l--) picked = this.#pick(l, asset, frameNo, pageBase)
+        for (let l = from + 1; l < LEVELS.length && picked === CHOICE_PLACEHOLDER; l++) picked = this.#pick(l, asset, frameNo, pageBase)
+        if (picked === CHOICE_PLACEHOLDER) {
           const d = this.#dedicated[asset]
           if (d) {
             d.used = frameNo
             dedicatedDraws.push(d)
-            picked = -2
+            picked = CHOICE_DEDICATED
           }
         }
       }
       choice[k] = picked
       if (picked >= 0) {
-        pageCount[picked >> 20]!++
+        pageCount[picked >> PAGE_SHIFT]!++
         atlasCount++
-      } else if (picked === -1) {
+      } else if (picked === CHOICE_PLACEHOLDER) {
         const f = flatCount++ * 4
         flats[f] = r[o]!
         flats[f + 1] = r[o + 1]!
@@ -684,9 +445,9 @@ export class Renderer {
     let dedicatedIndex = 0
     for (let k = 0; k < visibleCount; k++) {
       const c = choice[k]!
-      if (c === -1) continue
+      if (c === CHOICE_PLACEHOLDER) continue
       const o = visible[k]! * 4
-      if (c === -2) {
+      if (c === CHOICE_DEDICATED) {
         const d = dedicatedIndex++ * 4
         id[d] = r[o]!
         id[d + 1] = r[o + 1]!
@@ -694,11 +455,11 @@ export class Renderer {
         id[d + 3] = r[o + 3]!
         continue
       }
-      const page = c >> 20
+      const page = c >> PAGE_SHIFT
       let l = 0
       while (l + 1 < atlases.length && pageBase[l + 1]! <= page) l++
       const atlas = atlases[l]!
-      const local = (page - pageBase[l]!) * atlas.perPage + (c & 0xfffff)
+      const local = (page - pageBase[l]!) * atlas.perPage + (c & SLOT_MASK)
       const at = atlas.origin(local)
       const a = cursor[page]!++ * ATLAS_FLOATS
       ad[a] = r[o]!
@@ -805,10 +566,10 @@ export class Renderer {
   /** Atlas page/slot for an asset at a level, marking it used, or -1. */
   #pick(level: number, asset: number, frameNo: number, pageBase: number[]) {
     const slot = this.#slots[level]![asset]!
-    if (slot < 0) return -1
+    if (slot < 0) return CHOICE_PLACEHOLDER
     const atlas = this.#atlases[level]!
     atlas.used[slot] = frameNo
-    return ((pageBase[level]! + Math.floor(slot / atlas.perPage)) << 20) | slot % atlas.perPage
+    return ((pageBase[level]! + Math.floor(slot / atlas.perPage)) << PAGE_SHIFT) | slot % atlas.perPage
   }
 
   #upload(buffer: GPUBuffer | null, data: Float32Array, floats: number) {
@@ -995,7 +756,7 @@ export class Renderer {
   }
 
   /** Fills the smaller mip levels of just the given slots. */
-  #mipSlots(atlas: Atlas, slots: number[]) {
+  #mipSlots(atlas: Atlas<Page>, slots: number[]) {
     const encoder = this.#device.createCommandEncoder()
     const byPage = new Map<number, { x: number; y: number }[]>()
     for (const slot of slots) {
@@ -1168,41 +929,4 @@ export class Renderer {
     this.reset()
     this.#device.destroy()
   }
-}
-
-/** Indices of the `take` smallest values, smallest first, with a bounded max-heap. */
-function nearest(values: Float32Array, count: number, take: number): number[] {
-  if (take <= 0) return []
-  const heap: number[] = []
-  const v = (k: number) => values[heap[k]!]!
-  const up = (k: number) => {
-    while (k > 0) {
-      const parent = (k - 1) >> 1
-      if (v(parent) >= v(k)) break
-      ;[heap[parent], heap[k]] = [heap[k]!, heap[parent]!]
-      k = parent
-    }
-  }
-  const down = (k: number) => {
-    for (;;) {
-      const l = 2 * k + 1
-      const r = l + 1
-      let m = k
-      if (l < heap.length && v(l) > v(m)) m = l
-      if (r < heap.length && v(r) > v(m)) m = r
-      if (m === k) break
-      ;[heap[m], heap[k]] = [heap[k]!, heap[m]!]
-      k = m
-    }
-  }
-  for (let i = 0; i < count; i++) {
-    if (heap.length < take) {
-      heap.push(i)
-      up(heap.length - 1)
-    } else if (values[i]! < v(0)) {
-      heap[0] = i
-      down(0)
-    }
-  }
-  return heap.sort((a, b) => values[a]! - values[b]!)
 }

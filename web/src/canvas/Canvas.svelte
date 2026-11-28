@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte"
-  import type { Rect } from "../../../shared/layout"
+  import { anchorRect, type Rect } from "../../../shared/layout"
   import type { Anchor } from "../../../shared/types"
   import CommentLayer from "../comments/CommentLayer.svelte"
   import Cursors from "../comments/Cursors.svelte"
@@ -269,7 +269,7 @@
       if (!gesture.area && Math.hypot(p.x - gesture.sx, p.y - gesture.sy) > 4) gesture.area = true
       if (gesture.area) {
         const a = anchorFor(gesture.start, world)
-        ui.band = bandRect(a)
+        ui.band = anchorRect(a, doc.layout.images)
       }
       return
     }
@@ -277,12 +277,6 @@
       const hover = imageAt(world.x, world.y)?.id ?? null
       if (hover !== ui.hoverImage) ui.hoverImage = hover
     }
-  }
-
-  function bandRect(anchor: Anchor) {
-    if (!anchor.image) return { x: anchor.x, y: anchor.y, w: anchor.w ?? 0, h: anchor.h ?? 0 }
-    const r = doc.layout.images.get(anchor.image)!
-    return { x: r.x + anchor.x * r.w, y: r.y + anchor.y * r.h, w: (anchor.w ?? 0) * r.w, h: (anchor.h ?? 0) * r.h }
   }
 
   function onPointerUp(e: PointerEvent) {
