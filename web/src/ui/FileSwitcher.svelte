@@ -28,11 +28,18 @@
   <Menu bind:open minWidth="220px">
     {#snippet trigger()}
       <button class="trigger" data-open={open || undefined} onclick={() => (open = !open)} aria-label="Switch canvas">
-        <svg class="brand" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="2" y="2" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.3" />
-          <rect x="4.5" y="4.5" width="3" height="3" rx="0.6" fill="currentColor" />
-          <rect x="8.5" y="4.5" width="3" height="3" rx="0.6" fill="currentColor" opacity=".5" />
-          <rect x="4.5" y="8.5" width="3" height="3" rx="0.6" fill="currentColor" opacity=".5" />
+        <!-- Runic's page icon (runic.design, icons/src/File.svelte) -->
+        <svg class="brand" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="M9 6H11.293L9 3.70703V6ZM13 12.5C13 13.3284 12.3284 14 11.5 14H4.5C3.67157 14 3 13.3284 3 12.5V3.5C3 2.67157 3.67157 2 4.5 2H8.5C8.63261 2 8.75975 2.05272 8.85352 2.14648L12.8535 6.14648C12.9473 6.24025 13 6.36739 13 6.5V12.5ZM4 12.5C4 12.7761 4.22386 13 4.5 13H11.5C11.7761 13 12 12.7761 12 12.5V7H8.5C8.22386 7 8 6.77614 8 6.5V3H4.5C4.22386 3 4 3.22386 4 3.5V12.5Z"
+            fill="currentColor"
+          />
+          <path
+            d="M4 12.5C4 12.7761 4.22386 13 4.5 13H11.5C11.7761 13 12 12.7761 12 12.5V7H8.5C8.22386 7 8 6.77614 8 6.5V3H4.5C4.22386 3 4 3.22386 4 3.5V12.5Z"
+            fill="currentColor"
+            fill-opacity="0.1"
+          />
+          <path d="M9 6H11.293L9 3.70703V6Z" fill="currentColor" fill-opacity="0.1" />
         </svg>
         <span class="name">{doc.file?.name ?? "agent-canvas"}</span>
         <svg class="chevron" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
