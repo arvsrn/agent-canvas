@@ -281,6 +281,12 @@ function overviewData(file: string) {
   }
 }
 
+/** The call log keeps the latest calls only, so it can't grow without bound. */
+const LOG_KEEP = 5000
+let logged = 0
+const pruneLog = () => db.query("delete from mcp_log where id <= (select max(id) from mcp_log) - ?").run(LOG_KEEP)
+pruneLog()
+
 function log(tool: string, args: unknown, ok: boolean, result: string, ms: number) {
   const clean = JSON.stringify(args, (key, value) =>
     key === "data" && typeof value === "string" ? `<${value.length} chars>` : value,
@@ -288,11 +294,12 @@ function log(tool: string, args: unknown, ok: boolean, result: string, ms: numbe
   db.query("insert into mcp_log (ts, tool, args, ok, result, ms) values (?, ?, ?, ?, ?, ?)").run(
     Date.now(),
     tool,
-    clean,
+    clean.slice(0, 2000),
     ok ? 1 : 0,
-    result.slice(0, 4000),
+    result.slice(0, 2000),
     ms,
   )
+  if (++logged % 200 === 0) pruneLog()
 }
 
 function createServer() {

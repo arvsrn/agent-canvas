@@ -22,7 +22,10 @@ export function subscribe(file: string, listener: Listener) {
   const set = fileListeners.get(file) ?? new Set()
   set.add(listener)
   fileListeners.set(file, set)
-  return () => set.delete(listener)
+  return () => {
+    set.delete(listener)
+    if (!set.size && fileListeners.get(file) === set) fileListeners.delete(file)
+  }
 }
 
 export function subscribeGlobal(listener: Listener) {

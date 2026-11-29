@@ -11,5 +11,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["bun", "@webgpu/types", "svelte"]
   },
-  "include": ["server", "shared", "web/src", "scripts"]
+  "include": ["server", "shared", "web/src", "scripts", "bin"]
 }

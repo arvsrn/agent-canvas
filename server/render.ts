@@ -2,6 +2,7 @@ import sharp, { type OverlayOptions } from "sharp"
 import { anchorRect, intersects, LABEL_SPACE, type Rect } from "../shared/layout"
 import type { Comment, Image } from "../shared/types"
 import { getAsset, pickTier } from "./assets"
+import { imageWork } from "./limit"
 import { docLayout, getSection, listComments, listImages, listSections, requireFile, UserError } from "./store"
 
 const BG = "#f5f5f5"
@@ -22,7 +23,7 @@ export type ViewTarget = { section?: string; images?: string[]; rect?: Rect }
 export type Rendered = { png: Buffer; legend: string[]; width: number; height: number }
 
 /** Renders part of the canvas the way the app draws it, with numbered comment markers. */
-export async function renderView(file: string, target: ViewTarget, opts: { width?: number; comments?: boolean } = {}): Promise<Rendered> {
+async function renderViewNow(file: string, target: ViewTarget, opts: { width?: number; comments?: boolean } = {}): Promise<Rendered> {
   requireFile(file)
   const lay = docLayout(file)
   const images = new Map(listImages(file).map((i) => [i.id, i]))
@@ -161,7 +162,7 @@ function unionRect(a: Rect, b: Rect): Rect {
 }
 
 /** An image (or a 0–1 region of it) at up to MAX_SIDE pixels, optionally with its comments drawn on. */
-export async function renderImage(
+async function renderImageNow(
   file: string,
   image: Image,
   opts: { region?: Rect; comments?: Comment[] },
@@ -225,3 +226,7 @@ export async function renderComment(file: string, comment: Comment, image: Image
   }
   return renderImage(file, image, { region: { x, y, w, h }, comments: [comment] })
 }
+
+/** Renders take one image-work slot each, so several agents calling view at once queue up. */
+export const renderView = (...args: Parameters<typeof renderViewNow>) => imageWork(() => renderViewNow(...args))
+export const renderImage = (...args: Parameters<typeof renderImageNow>) => imageWork(() => renderImageNow(...args))

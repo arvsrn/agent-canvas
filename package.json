@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "bun bin/agent-canvas.ts setup",
     "dev": "bun run --parallel dev:server dev:web",
     "dev:server": "bun --watch server/index.ts",
     "dev:web": "vite --config web/vite.config.ts",
@@ -24,5 +25,8 @@
     "svelte-check": "^4.7.8",
     "typescript": "^6",
     "vite": "^8.4.0"
+  },
+  "bin": {
+    "agent-canvas": "bin/agent-canvas.ts"
   }
 }

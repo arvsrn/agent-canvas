@@ -13,7 +13,16 @@ type Conn = { file: string; client: Author | null; cursor: { x: number; y: numbe
 
 const rooms = new Map<string, Set<ServerWebSocket<Conn>>>()
 
-const send = (ws: ServerWebSocket<Conn>, message: ServerMessage) => ws.send(JSON.stringify(message))
+// One store event goes to every open tab; encode it once rather than once per tab.
+const encoded = new WeakMap<ServerMessage, string>()
+function send(ws: ServerWebSocket<Conn>, message: ServerMessage) {
+  let data = encoded.get(message)
+  if (data === undefined) {
+    data = JSON.stringify(message)
+    encoded.set(message, data)
+  }
+  ws.send(data)
+}
 
 function peers(file: string): Peer[] {
   const out = new Map<string, Peer>()
@@ -81,6 +90,10 @@ const server = Bun.serve<Conn>({
       }
 
       if (path === "/api/files" && req.method === "GET") return json(store.listFiles())
+
+      if (path === "/api/health") {
+        return json({ ok: true, name: "agent-canvas", port: server.port, pid: process.pid, uptime: Math.round(process.uptime()), rssMB: Math.round(process.memoryUsage().rss / 1e6) })
+      }
 
       const uploadMatch = path.match(/^\/api\/files\/([^/]+)\/images$/)
       if (uploadMatch && req.method === "POST") return await upload(req, decodeURIComponent(uploadMatch[1]!))
@@ -175,8 +188,10 @@ const server = Bun.serve<Conn>({
     },
     close(ws) {
       for (const off of ws.data.off) off()
-      rooms.get(ws.data.file)?.delete(ws)
-      broadcast(ws.data.file, { t: "peers", peers: peers(ws.data.file) })
+      const room = rooms.get(ws.data.file)
+      room?.delete(ws)
+      if (room && !room.size) rooms.delete(ws.data.file)
+      else broadcast(ws.data.file, { t: "peers", peers: peers(ws.data.file) })
     },
   },
 })

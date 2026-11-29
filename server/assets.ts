@@ -2,6 +2,7 @@ import sharp, { type Metadata } from "sharp"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { ASSET_DIR, db } from "./db"
+import { imageWork } from "./limit"
 
 export { SQUARES, TIERS, type Square, type Tier } from "../shared/assets"
 import { SQUARES, TIERS, type Square, type Tier } from "../shared/assets"
@@ -31,19 +32,21 @@ export async function ingest(bytes: Uint8Array): Promise<Asset> {
   if (existing) return existing
 
   const meta = await sharp(bytes).metadata()
+  if (!meta.width || !meta.height) throw new Error("Could not read the image size")
+  const width = meta.width
   let data = bytes
   let format = meta.format ?? ""
-  if (!MIME[format] || format === "gif") {
-    data = new Uint8Array(await sharp(bytes).png().toBuffer())
-    format = "png"
-  }
-  if (!meta.width || !meta.height) throw new Error("Could not read the image size")
-
-  await Bun.write(assetPath(hash, "full"), data)
-  for (const tier of TIERS) {
-    if (meta.width <= tier) continue
-    await sharp(data).resize({ width: tier }).webp({ quality: 88 }).toFile(assetPath(hash, tier))
-  }
+  await imageWork(async () => {
+    if (!MIME[format] || format === "gif") {
+      data = new Uint8Array(await sharp(bytes).png().toBuffer())
+      format = "png"
+    }
+    await Bun.write(assetPath(hash, "full"), data)
+    for (const tier of TIERS) {
+      if (width <= tier) continue
+      await sharp(data).resize({ width: tier }).webp({ quality: 88 }).toFile(assetPath(hash, tier))
+    }
+  })
   const asset = { hash, width: meta.width, height: meta.height, mime: MIME[format]!, scale: densityScale(meta) }
   db.query("insert into assets (hash, width, height, mime, scale, bytes, created_at) values (?, ?, ?, ?, ?, ?, ?)").run(
     hash,
@@ -82,7 +85,7 @@ export function square(asset: Asset, size: Square): Promise<Uint8Array | null> {
       }
     }
     if (!existsSync(source)) return null
-    const out = await sharp(source).resize({ width: size, height: size, fit: "fill" }).webp({ quality: 85 }).toBuffer()
+    const out = await imageWork(() => sharp(source).resize({ width: size, height: size, fit: "fill" }).webp({ quality: 85 }).toBuffer())
     await Bun.write(path, out)
     return new Uint8Array(out)
   })().finally(() => squares.delete(key))
@@ -122,7 +125,7 @@ export async function squareBatch(hashes: string[], size: Square): Promise<Uint8
   return out
 }
 
-/** Makes missing square thumbnails in the background, a few at a time. */
+/** Makes missing square thumbnails in the background, one at a time so it never competes with requests. */
 export async function backfillSquares() {
   const assets = db.query("select hash, width, height, mime, scale from assets").all() as Asset[]
   let made = 0
@@ -136,7 +139,7 @@ export async function backfillSquares() {
       made++
     }
   }
-  await Promise.all(Array.from({ length: 4 }, worker))
+  await worker()
   console.log(`made ${made} square thumbnails`)
 }
 

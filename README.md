@@ -6,36 +6,74 @@ A shared canvas where agents put images and people leave comments on them.
 - People pan and zoom the canvas, then click (point) or drag (area) on an image to comment.
 - The canvas is the source of truth. Any agent session can read what's open and mark comments as addressed.
 
-## Run
+## Install
+
+Needs [Bun](https://bun.sh) (1.3 or later) and macOS or Linux.
 
 ```sh
-bun install
-bun run dev          # API + MCP on :4400, web app on :4401
-bun scripts/seed.ts  # optional demo canvases
+git clone https://github.com/arvsrn/agent-canvas.git
+cd agent-canvas
+bun run setup
 ```
 
-Open http://localhost:4401.
+That's it. Then ask your agent to "put these screenshots on agent-canvas", or open http://localhost:4747.
 
-Production: `bun run build && AGENT_CANVAS_PUBLIC_URL=https://… bun run start` serves the web app and API from one port (`PORT`, default 4400). Data lives in `./data` (`AGENT_CANVAS_DATA` to change).
+`setup` is safe to run again. It:
 
-## Connect an agent
+1. installs dependencies and builds the web app,
+2. adds an `agent-canvas` command (in `~/.bun/bin`),
+3. runs the server in the background on port 4747: a LaunchAgent on macOS (`~/Library/LaunchAgents/dev.agent-canvas.plist`) or a systemd user service on Linux, so it starts at login and restarts if it crashes,
+4. connects OpenCode: adds the MCP server to `~/.config/opencode/opencode.json` and links the agent skill into `~/.config/opencode/skills` (and `~/.claude/skills` if you use Claude Code).
 
-MCP endpoint: `http://localhost:4400/mcp` (streamable HTTP, no auth).
+Canvases are stored in `~/.agent-canvas/data`. The server idles at about 40 MB and no CPU.
 
-OpenCode (`~/.config/opencode/opencode.json`):
+### Other agents
 
-```json
-{ "mcp": { "agent-canvas": { "type": "remote", "url": "http://localhost:4400/mcp" } } }
+The MCP server is streamable HTTP at `http://localhost:4747/mcp`, no auth.
+
+| Client | Setup |
+|---|---|
+| OpenCode | done by `setup` |
+| Claude Code | `claude mcp add --transport http agent-canvas http://localhost:4747/mcp` |
+| Cursor | `{ "mcpServers": { "agent-canvas": { "url": "http://localhost:4747/mcp" } } }` in `~/.cursor/mcp.json` |
+
+The MCP server sends short usage instructions on connect. The full agent guide is `skill/agent-canvas/SKILL.md`.
+
+### The `agent-canvas` command
+
+```
+agent-canvas status            is it running, where's the data, which port
+agent-canvas start | stop | restart
+agent-canvas open [file]       open the canvas (or one file) in the browser
+agent-canvas logs [-f]         server log
+agent-canvas update            after git pull: install, rebuild, restart
+agent-canvas tools             list the MCP tools
+agent-canvas call <tool> [json]  use a tool from the shell, e.g. agent-canvas call list_files
+agent-canvas uninstall         remove the background service (keeps your canvases)
 ```
 
-The agent guide is in `skill/agent-canvas/SKILL.md`. Short instructions are also sent by the MCP server itself.
+`AGENT_CANVAS_PORT` and `AGENT_CANVAS_HOME` (default `~/.agent-canvas`) change the port and data folder; run `setup` again after changing them.
+
+To remove everything: `agent-canvas uninstall`, then delete `~/.agent-canvas`, the `agent-canvas` entry in your OpenCode config and the `agent-canvas` skill links.
 
 Images can also be uploaded without MCP:
 
 ```sh
 curl -F image=@shot.png -F title="Settings dialog, dark mode" -F section=dialogs -F scale=2 \
-  http://localhost:4400/api/files/desktop-audit/images
+  http://localhost:4747/api/files/desktop-audit/images
 ```
+
+## Develop
+
+```sh
+bun install
+bun run dev          # API + MCP on :4400, web app on :4401, with reload
+bun scripts/seed.ts  # optional demo canvases
+```
+
+Open http://localhost:4401. The dev server uses `./data` in the repo, so experiments don't touch the canvases in `~/.agent-canvas`. Run it against those instead with `AGENT_CANVAS_DATA=~/.agent-canvas/data bun run dev`. After changing the server or web app, `agent-canvas update` puts the change into the background service.
+
+Tests: `bun test`. Typecheck: `bun run typecheck`. Testing the MCP with real agents: see `eval/README.md`.
 
 ## How it's built
 
@@ -52,10 +90,12 @@ curl -F image=@shot.png -F title="Settings dialog, dark mode" -F section=dialogs
 
 Performance: press Shift+P (or add `?perf` to the URL) for frame times, draw calls and texture memory. `bun scripts/bulk.ts 30000` fills a file with 30,000 images from existing assets, and `scripts/bench.browser.js` drives a fixed pan and zoom path in the page and reports per-frame main-thread time.
 
+Resource limits: image work (uploads, thumbnails, `view` renders) runs at most two jobs at a time with two threads each, and the image cache is off, so a burst queues up instead of taking every core. The MCP call log keeps the latest 5,000 calls.
+
 Reviewing agent behaviour:
 
 ```sh
-sqlite3 data/agent-canvas.sqlite "select datetime(ts/1000,'unixepoch'), tool, ok, args from mcp_log order by id desc limit 50"
+sqlite3 ~/.agent-canvas/data/agent-canvas.sqlite "select datetime(ts/1000,'unixepoch'), tool, ok, args from mcp_log order by id desc limit 50"
 ```
 
 ## License

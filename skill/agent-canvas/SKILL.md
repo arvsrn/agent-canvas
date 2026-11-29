@@ -9,6 +9,14 @@ agent-canvas is a shared canvas. You put images on it, the person reviews them a
 
 The tools are on the `agent-canvas` MCP server.
 
+## If the tools aren't there
+
+The canvas server runs in the background (port 4747). If the agent-canvas tools are missing or fail to connect:
+
+1. `agent-canvas status` in the shell says whether it's running. `agent-canvas start` starts it.
+2. Tools that weren't loaded when the session started stay missing until the session reconnects to the MCP. Don't wait for that: use the same tools from the shell with `agent-canvas call <tool> '<json args>'`, e.g. `agent-canvas call list_files` or `agent-canvas call add_images '{"file":"desktop-audit","section":"dialogs","images":[{"path":"/abs/shot.png","title":"Settings dialog, dark mode"}]}'`. `agent-canvas tools` lists them with their arguments. Images (from `view`, `get_image`) are saved to a file and the path is printed.
+3. If `agent-canvas` isn't found, agent-canvas isn't installed on this machine. Tell the person: clone https://github.com/arvsrn/agent-canvas and run `bun run setup`.
+
 ## The usual flow
 
 1. `list_files`: reuse a file when the work belongs to it, otherwise `create_file`.

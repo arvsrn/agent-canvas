@@ -8,6 +8,9 @@ mkdirSync(ASSET_DIR, { recursive: true })
 
 export const db = new Database(join(DATA_DIR, "agent-canvas.sqlite"), { create: true })
 db.exec("PRAGMA journal_mode = WAL")
+// Safe with WAL and far fewer disk syncs; wait briefly instead of failing when the eval or dev server holds a lock.
+db.exec("PRAGMA synchronous = NORMAL")
+db.exec("PRAGMA busy_timeout = 2000")
 db.exec("PRAGMA foreign_keys = ON")
 
 db.exec(`
