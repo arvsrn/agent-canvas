@@ -23,6 +23,7 @@
   --surface: #ffffff;
   --surface-floating: linear-gradient(180deg, rgb(255 255 255 / 96%) 0%, rgb(247 247 248 / 96%) 100%);
   --surface-menu: rgb(255 255 255 / 96%);
+  --surface-menu-hover: rgb(0 0 0 / 5%);
   --surface-field: #ffffff;
   --surface-composer: #ffffff;
   --surface-control: #f5f5f5;
@@ -84,6 +85,7 @@
   --surface: #292929;
   --surface-floating: linear-gradient(180deg, rgb(53 53 53 / 94%) 0%, rgb(56 56 56 / 94%) 100%);
   --surface-menu: rgb(54 54 54 / 96%);
+  --surface-menu-hover: rgb(255 255 255 / 10%);
   --surface-field: #292929;
   --surface-composer: #303030;
   --surface-control: rgb(255 255 255 / 5%);

@@ -64,7 +64,7 @@
     align-items: stretch;
     gap: 2px;
     min-width: var(--menu-min-width, 187px);
-    max-height: min(380px, calc(100vh - 64px));
+    max-height: calc(100vh - 64px);
     overflow-y: auto;
     padding: 4px;
     border: 1px solid var(--border-menu);

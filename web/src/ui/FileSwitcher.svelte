@@ -45,15 +45,16 @@
         </svg>
       </button>
     {/snippet}
-    <div class="heading">Canvases</div>
     {#each doc.files as file (file.id)}
-      <button class="item" onclick={() => go(file.id)}>
+      <button class="file" onclick={() => go(file.id)}>
+        <span class="text">
+          <span class="file-name">{file.name}</span>
+          <span class="file-meta">Edited {ago(file.updatedAt)}</span>
+        </span>
         {@render tick(file.id === doc.fileId)}
-        <span class="label">{file.name}</span>
-        <span class="hint">{ago(file.updatedAt)}</span>
       </button>
     {:else}
-      <div class="heading">None yet</div>
+      <div class="empty">No canvases yet</div>
     {/each}
   </Menu>
 </div>
@@ -64,7 +65,7 @@
     display: flex;
     align-items: center;
     height: 34px;
-    padding: 4px;
+    padding: 5px;
     border-radius: var(--floating-radius);
   }
   .card::before {
@@ -119,5 +120,63 @@
   }
   .trigger[data-open="true"] .chevron {
     transform: rotate(180deg);
+  }
+  .file {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    flex-shrink: 0;
+    padding: 6px 6px 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: default;
+    user-select: none;
+    outline: none;
+  }
+  .file:hover {
+    background: var(--surface-menu-hover);
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+  .file-name,
+  .file-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-name {
+    font-size: var(--font-size-ui);
+    line-height: var(--line-height-ui);
+    color: var(--text-strong);
+  }
+  .file-meta {
+    font-size: var(--font-size-label);
+    line-height: 14px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--text-strong);
+  }
+  .empty {
+    padding: 6px 8px;
+    font-size: var(--font-size-ui);
+    color: var(--text-3);
   }
 </style>
