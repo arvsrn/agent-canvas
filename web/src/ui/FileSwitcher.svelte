@@ -115,7 +115,7 @@
     color: var(--text-2);
   }
   .name {
-    max-width: 260px;
+    max-width: min(260px, calc(100vw - 240px));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

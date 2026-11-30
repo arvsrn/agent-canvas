@@ -9,6 +9,7 @@ import {
   scaleAbout,
   scaleAt,
   stepCamera,
+  stepMomentum,
   stepZoomScale,
   VIEWPORT_PADDING,
 } from "./camera"
@@ -18,29 +19,80 @@ class View {
   camera = $state.raw<Camera>({ x: 0, y: 0, scale: 1 })
   width = $state(0)
   height = $state(0)
+  /** Visual viewport height (shrinks when a mobile on-screen keyboard is open). */
+  viewportHeight = $state(0)
 }
 
 export const view = new View()
 
 let animation = 0
+let coastSpeed = 0
 
 const dpr = () => window.devicePixelRatio || 1
 
 /** Replace the camera immediately. User input, keyboard zoom and fits use this, as in Runic. */
 export function setCamera(camera: Camera) {
   cancelAnimationFrame(animation)
+  animation = 0
+  coastSpeed = 0
   view.camera = camera
   save()
+}
+
+/** Stop any active kinetic coasting. Returns true if it was moving fast enough to absorb a tap. */
+export function stopCoast(): boolean {
+  const wasMoving = coastSpeed >= 0.15
+  if (coastSpeed > 0) {
+    cancelAnimationFrame(animation)
+    animation = 0
+    coastSpeed = 0
+    save()
+  }
+  return wasMoving
+}
+
+/** Coast the camera with touch kinetic momentum until velocity decays to rest. */
+export function coast(vx: number, vy: number) {
+  cancelAnimationFrame(animation)
+  animation = 0
+  coastSpeed = Math.hypot(vx, vy)
+  if (coastSpeed === 0) return
+  let cvx = vx
+  let cvy = vy
+  let last = performance.now()
+  const step = (now: number) => {
+    const dt = now - last
+    last = now
+    const next = stepMomentum(view.camera, cvx, cvy, dt)
+    view.camera = next.camera
+    cvx = next.vx
+    cvy = next.vy
+    coastSpeed = Math.hypot(cvx, cvy)
+    if (next.settled) {
+      animation = 0
+      coastSpeed = 0
+      save()
+    } else {
+      animation = requestAnimationFrame(step)
+    }
+  }
+  animation = requestAnimationFrame(step)
 }
 
 /** Ease toward `target` one Runic lerp step per frame. User input never calls this. */
 export function easeTo(target: Camera, kind: EaseKind = "coupled") {
   cancelAnimationFrame(animation)
+  animation = 0
+  coastSpeed = 0
   const step = () => {
     const next = stepCamera(view.camera, target, kind)
     view.camera = next.state
-    if (next.settled) save()
-    else animation = requestAnimationFrame(step)
+    if (next.settled) {
+      animation = 0
+      save()
+    } else {
+      animation = requestAnimationFrame(step)
+    }
   }
   animation = requestAnimationFrame(step)
 }

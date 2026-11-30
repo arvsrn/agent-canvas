@@ -6,6 +6,8 @@ export const ui = $state({
   hoverImage: null as string | null,
   /** World rect being dragged out for an area comment. */
   band: null as { x: number; y: number; w: number; h: number } | null,
+  /** World point where a touch long-press has activated area-comment mode. */
+  areaReady: null as { x: number; y: number } | null,
   panning: false,
   space: false,
 })

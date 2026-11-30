@@ -18,8 +18,9 @@
     comment.status === "addressed" ? "Addressed" : comment.status === "read" ? "Seen by agent" : "Not seen yet",
   )
   const edited = $derived(comment.updatedAt - comment.createdAt > 1000)
-  const left = $derived(Math.max(8, Math.min(x + 40, view.width - 308)))
-  const top = $derived(Math.max(8, Math.min(y - 36, view.height - 200)))
+  const viewportH = $derived(view.viewportHeight || view.height)
+  const left = $derived(Math.max(8, Math.min(x + 40, view.width - Math.min(300, view.width - 16) - 8)))
+  const top = $derived(Math.max(8, Math.min(y - 36, viewportH - 200)))
 
   function startEdit() {
     draft = comment.body
@@ -98,7 +99,7 @@
   .thread {
     pointer-events: auto;
     position: absolute;
-    width: 300px;
+    width: min(300px, calc(100vw - 16px));
     padding: 10px 12px;
     border-radius: var(--popover-radius);
     background: var(--surface-floating);
@@ -183,6 +184,11 @@
     color: var(--text);
     font: 13px/19px var(--font);
     padding: 6px 8px;
+  }
+  @media (pointer: coarse) {
+    textarea {
+      font-size: 16px;
+    }
   }
   textarea:focus {
     border-color: transparent;

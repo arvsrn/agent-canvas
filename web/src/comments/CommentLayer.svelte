@@ -205,6 +205,10 @@
     <Thread comment={openItem.comment} x={openAt.x} y={openAt.y} />
   {/if}
 
+  {#if ui.areaReady && !ui.band}
+    <div class="area-ready world" style={at(ui.areaReady.x, ui.areaReady.y)}></div>
+  {/if}
+
   {#if ui.band}
     <div class="band world" style={at(ui.band.x, ui.band.y, ui.band.w, ui.band.h)}></div>
   {/if}
@@ -307,6 +311,26 @@
     border: 1.5px dashed var(--accent-indicator);
     background: color-mix(in srgb, var(--accent-indicator) 10%, transparent);
     border-radius: 2px;
+  }
+  .area-ready {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    margin: -14px 0 0 -14px;
+    border-radius: 50%;
+    border: 2px dashed var(--accent-indicator);
+    background: color-mix(in srgb, var(--accent-indicator) 18%, transparent);
+    animation: area-pop 0.16s ease-out;
+  }
+  @keyframes area-pop {
+    from {
+      scale: 0.4;
+      opacity: 0;
+    }
+    to {
+      scale: 1;
+      opacity: 1;
+    }
   }
   .cluster {
     width: 36px;

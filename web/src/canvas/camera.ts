@@ -18,9 +18,21 @@ const TRACKPAD_PAN_SENSITIVITY = 1.8
 const ZOOM_LEVELS = [2, 3, 6, 13, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600] as const
 
 export type Camera = { x: number; y: number; scale: number }
+export type Point = { x: number; y: number }
+export type VelocitySample = { x: number; y: number; t: number }
 
 /** `pan` eases position only. `independent` eases scale at 0.78 and pan at 0.25. `coupled` eases both at 0.12. */
 export type EaseKind = "pan" | "independent" | "coupled"
+
+/** Exponential velocity decay per millisecond for touch kinetic panning (tau ≈ 250ms). */
+const MOMENTUM_DECAY_PER_MS = 0.996
+const MOMENTUM_K = -Math.log(MOMENTUM_DECAY_PER_MS)
+/** Velocity (CSS px/ms) below which kinetic panning settles to rest. */
+const MOMENTUM_STOP_VELOCITY = 0.015
+/** Minimum release velocity (CSS px/ms) required to start kinetic coasting. */
+const MOMENTUM_LAUNCH_VELOCITY = 0.08
+/** Maximum release velocity (CSS px/ms) to guard against timestamp spikes. */
+const MOMENTUM_MAX_VELOCITY = 6
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -139,4 +151,87 @@ export function stepCamera(state: Camera, target: Camera, kind: EaseKind): { sta
   const scaleClose = Math.abs(target.scale - next.scale) < 1e-4
   if (panClose && scaleClose) return { state: { ...target }, settled: true }
   return { state: next, settled: false }
+}
+
+/**
+ * Two-finger pinch and pan: scales by the change in finger spacing and moves
+ * the world point under `prevMid` to `nextMid`.
+ */
+export function pinchCamera(
+  camera: Camera,
+  prevMid: Point,
+  nextMid: Point,
+  prevDist: number,
+  nextDist: number,
+  minZoom = MIN_ZOOM,
+): Camera {
+  const oldScale = camera.scale === 0 ? 1 : camera.scale
+  const factor = prevDist > 0 && nextDist > 0 ? nextDist / prevDist : 1
+  let scale = clamp(oldScale * factor, minZoom, MAX_ZOOM)
+  if (Math.abs(scale - 1) < FLOATING_POINT_EPSILON) scale = 1
+  const wx = (prevMid.x - camera.x) / oldScale
+  const wy = (prevMid.y - camera.y) / oldScale
+  return {
+    scale,
+    x: nextMid.x - wx * scale,
+    y: nextMid.y - wy * scale,
+  }
+}
+
+/**
+ * Compute release velocity (CSS px/ms) from recent touch pan samples.
+ * Returns zero if the finger paused before lifting or moved too slowly.
+ */
+export function computeVelocity(samples: readonly VelocitySample[], now: number): { vx: number; vy: number } {
+  if (samples.length < 2) return { vx: 0, vy: 0 }
+  const last = samples[samples.length - 1]!
+  if (now - last.t > 80) return { vx: 0, vy: 0 }
+  let first = samples[samples.length - 2]!
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const s = samples[i]!
+    if (last.t - s.t > 100) break
+    first = s
+  }
+  const dt = last.t - first.t
+  if (dt < 8) return { vx: 0, vy: 0 }
+  let vx = (last.x - first.x) / dt
+  let vy = (last.y - first.y) / dt
+  const speed = Math.hypot(vx, vy)
+  if (speed < MOMENTUM_LAUNCH_VELOCITY) return { vx: 0, vy: 0 }
+  if (speed > MOMENTUM_MAX_VELOCITY) {
+    const k = MOMENTUM_MAX_VELOCITY / speed
+    vx *= k
+    vy *= k
+  }
+  return { vx, vy }
+}
+
+/**
+ * Advance kinetic panning by `dtMs` using exact exponential decay integration,
+ * so 60Hz, 120Hz and dropped frames coast the exact same distance.
+ */
+export function stepMomentum(
+  camera: Camera,
+  vx: number,
+  vy: number,
+  dtMs: number,
+): { camera: Camera; vx: number; vy: number; settled: boolean } {
+  const dt = clamp(dtMs, 0, 64)
+  if (dt === 0) return { camera, vx, vy, settled: Math.hypot(vx, vy) < MOMENTUM_STOP_VELOCITY }
+  const decay = Math.exp(-MOMENTUM_K * dt)
+  const factor = (1 - decay) / MOMENTUM_K
+  const next: Camera = {
+    x: camera.x + vx * factor,
+    y: camera.y + vy * factor,
+    scale: camera.scale,
+  }
+  const nvx = vx * decay
+  const nvy = vy * decay
+  const settled = Math.hypot(nvx, nvy) < MOMENTUM_STOP_VELOCITY
+  return {
+    camera: next,
+    vx: settled ? 0 : nvx,
+    vy: settled ? 0 : nvy,
+    settled,
+  }
 }

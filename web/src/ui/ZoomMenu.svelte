@@ -22,10 +22,12 @@
     }
     open = true
     zoomInput = `${percent}%`
-    requestAnimationFrame(() => {
-      inputEl?.focus()
-      inputEl?.select()
-    })
+    if (!matchMedia("(pointer: coarse)").matches) {
+      requestAnimationFrame(() => {
+        inputEl?.focus()
+        inputEl?.select()
+      })
+    }
   }
 
   function applyZoomInput() {

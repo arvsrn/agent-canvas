@@ -40,8 +40,9 @@
     grow()
   })
 
-  const left = $derived(Math.max(8, Math.min(x + 40, view.width - 308)))
-  const top = $derived(Math.max(8, Math.min(y - 36, view.height - 120)))
+  const viewportH = $derived(view.viewportHeight || view.height)
+  const left = $derived(Math.max(8, Math.min(x + 40, view.width - Math.min(296, view.width - 16) - 8)))
+  const top = $derived(Math.max(8, Math.min(y - 36, viewportH - 120)))
 </script>
 
 <div class="pin" style:left="{x}px" style:top="{y}px">
@@ -104,7 +105,7 @@
     display: flex;
     flex-direction: row;
     align-items: flex-end;
-    width: 296px;
+    width: min(296px, calc(100vw - 16px));
     height: auto;
     min-height: 40px;
     padding: 6px 6px 6px 14px;
@@ -137,6 +138,11 @@
     font-synthesis: none;
     line-height: 20px;
     -webkit-font-smoothing: antialiased;
+  }
+  @media (pointer: coarse) {
+    .input {
+      font-size: 16px;
+    }
   }
   .input::placeholder {
     color: var(--text-placeholder);
