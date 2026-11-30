@@ -50,10 +50,12 @@ const PAGE = 2048
  * squares. Bigger images get their own texture. Pages are made as needed, up to `pages`.
  */
 const LEVELS = [
-  { slot: SQUARES[0], max: 40, pages: 4, mip: false },
-  { slot: SQUARES[1], max: 160, pages: 4, mip: true },
-  { slot: SQUARES[2], max: 640, pages: 3, mip: true },
+  { slot: SQUARES[0], max: 32, pages: 4, mip: false },
+  { slot: SQUARES[1], max: 128, pages: 4, mip: true },
+  { slot: SQUARES[2], max: 512, pages: 3, mip: true },
 ] as const
+/** Up to this many visible images, prefer crisp aspect-preserving dedicated textures over square atlases. */
+const DEDICATED_VISIBLE_LIMIT = 64
 const CHOICE_PLACEHOLDER = -1
 const CHOICE_DEDICATED = -2
 const PAGE_SHIFT = 20
@@ -89,7 +91,6 @@ export class Renderer {
   #gridPipeline: GPURenderPipeline
   #mipPipeline: GPURenderPipeline
   #textureLayout: GPUBindGroupLayout
-  #nearest: GPUSampler
   #linear: GPUSampler
 
   #atlases: Atlas<Page>[]
@@ -217,8 +218,6 @@ export class Renderer {
       fragment: { module: mipModule, entryPoint: "fs", targets: [{ format: "rgba8unorm" }] },
     })
 
-    // Hard pixels when magnified, mipmapped when minified.
-    this.#nearest = device.createSampler({ magFilter: "nearest", minFilter: "linear", mipmapFilter: "linear" })
     this.#linear = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
 
     this.#atlases = LEVELS.map(
@@ -366,8 +365,10 @@ export class Renderer {
       const sh = r[o + 3]! * scale
       const size = Math.max(sw, sh)
       const asset = scene.assets[i]!
+      const preferDedicated = visibleCount <= DEDICATED_VISIBLE_LIMIT
       let level: number = DEDICATED
-      for (let l = 0; l < LEVELS.length; l++) {
+      const atlasLevels = preferDedicated ? LEVELS.length - 1 : LEVELS.length
+      for (let l = 0; l < atlasLevels; l++) {
         if (size <= LEVELS[l]!.max) {
           level = l
           break
@@ -396,7 +397,7 @@ export class Renderer {
 
       // Best available source: the wanted one, else the sharpest other one we have.
       let picked = CHOICE_PLACEHOLDER
-      if (level === DEDICATED || (level === LEVELS.length - 1 && !has)) {
+      if (level === DEDICATED || preferDedicated || (level === LEVELS.length - 1 && !has)) {
         const d = this.#dedicated[asset]
         if (d) {
           d.used = frameNo
@@ -886,7 +887,7 @@ export class Renderer {
       layout: this.#textureLayout,
       entries: [
         { binding: 0, resource: texture.createView() },
-        { binding: 1, resource: this.#nearest },
+        { binding: 1, resource: this.#linear },
       ],
     })
     return { tier, texture, bind, bytes: Math.round(width * height * 4 * (4 / 3)), used: 0 }
