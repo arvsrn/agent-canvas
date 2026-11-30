@@ -5,9 +5,15 @@
 
   let open = $state(false)
 
-  function go(id: string) {
+  function href(id: string) {
+    return `/f/${encodeURIComponent(id)}`
+  }
+
+  function go(e: MouseEvent, id: string) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
     open = false
-    window.dispatchEvent(new CustomEvent("agent-canvas:navigate", { detail: `/f/${encodeURIComponent(id)}` }))
+    window.dispatchEvent(new CustomEvent("agent-canvas:navigate", { detail: href(id) }))
   }
 </script>
 
@@ -53,13 +59,13 @@
       </button>
     {/snippet}
     {#each doc.files as file (file.id)}
-      <button class="file" onclick={() => go(file.id)}>
+      <a class="file" href={href(file.id)} onclick={(e) => go(e, file.id)}>
         <span class="text">
           <span class="file-name">{file.name}</span>
           <span class="file-meta">Edited {ago(file.updatedAt)}</span>
         </span>
         {@render tick(file.id === doc.fileId)}
-      </button>
+      </a>
     {:else}
       <div class="empty">No canvases yet</div>
     {/each}
@@ -142,6 +148,7 @@
     color: var(--text);
     font: inherit;
     text-align: left;
+    text-decoration: none;
     cursor: default;
     user-select: none;
     outline: none;
