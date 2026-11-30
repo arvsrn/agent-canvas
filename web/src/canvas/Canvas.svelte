@@ -150,10 +150,102 @@
     request(false, true, false)
   })
 
+  // Invisible <img> proxy over the hovered image so right-click gets the browser's native image
+  // menu ("Copy Image", "Save Image As…", etc.) without mounting DOM nodes for the whole canvas.
+  // While an OS context menu is open (contextLock), also mount proxies for other visible images so
+  // right-clicking another image without first dismissing the open menu hits its <img> directly.
+  const PROXY_DELAY_MS = 60
+  const CONTEXT_PROXY_LIMIT = 24
+  const loadedAssets = new Set<string>()
+  let proxyId = $state<string | null>(null)
+  let contextIds = $state.raw<string[]>([])
+  let proxyTimer: ReturnType<typeof setTimeout> | null = null
+  let contextLock = false
+
+  function clearProxyTimer() {
+    if (proxyTimer) {
+      clearTimeout(proxyTimer)
+      proxyTimer = null
+    }
+  }
+
+  function unlockContext() {
+    contextLock = false
+    if (contextIds.length) contextIds = []
+  }
+
+  function isProxy(target: EventTarget | null): target is HTMLImageElement {
+    return target instanceof HTMLImageElement && target.classList.contains("proxy-image")
+  }
+
+  function visibleImageIds(around: Point, limit = CONTEXT_PROXY_LIMIT): string[] {
+    const s = currentScene()
+    const { x, y, scale } = view.camera
+    const x0 = -x / scale
+    const y0 = -y / scale
+    const out = new Int32Array(s.count)
+    const n = s.query(x0, y0, x0 + view.width / scale, y0 + view.height / scale, out)
+    const items: { id: string; d: number }[] = []
+    const r = s.rects
+    for (let k = 0; k < n; k++) {
+      const i = out[k]!
+      const cx = r[i * 4]! + r[i * 4 + 2]! / 2
+      const cy = r[i * 4 + 1]! + r[i * 4 + 3]! / 2
+      items.push({ id: s.ids[i]!, d: (cx - around.x) ** 2 + (cy - around.y) ** 2 })
+    }
+    if (items.length > limit) items.sort((a, b) => a.d - b.d)
+    return items.slice(0, limit).map((item) => item.id)
+  }
+
+  $effect(() => {
+    const id = ui.hoverImage
+    clearProxyTimer()
+    if (!id || prefs.rightClickToPan) {
+      proxyId = null
+      return
+    }
+    const image = doc.images.get(id)
+    if (!image) {
+      proxyId = null
+      return
+    }
+    if (loadedAssets.has(image.asset) || contextLock || proxyId === id) {
+      proxyId = id
+      return
+    }
+    proxyId = null
+    proxyTimer = setTimeout(() => {
+      proxyTimer = null
+      if (ui.hoverImage === id) proxyId = id
+    }, PROXY_DELAY_MS)
+    return clearProxyTimer
+  })
+
+  const proxies = $derived.by(() => {
+    void doc.version
+    if (prefs.rightClickToPan || ui.panning || ui.space || ui.band) return []
+    const ids = new Set<string>()
+    if (proxyId) ids.add(proxyId)
+    for (const id of contextIds) ids.add(id)
+    if (!ids.size) return []
+    const out: { id: string; asset: string; title: string; rect: Rect }[] = []
+    for (const id of [...ids].sort()) {
+      const image = doc.images.get(id)
+      const rect = doc.layout.images.get(id)
+      if (image && rect) out.push({ id, asset: image.asset, title: image.title, rect })
+    }
+    return out
+  })
+
   let lastFile: string | null = null
   $effect(() => {
     const file = doc.fileId
-    if (lastFile && file !== lastFile) renderer?.reset()
+    if (lastFile && file !== lastFile) {
+      renderer?.reset()
+      unlockContext()
+      ui.hoverImage = null
+      proxyId = null
+    }
     lastFile = file
   })
 
@@ -299,9 +391,13 @@
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (e.target !== host && e.target !== labelCanvas) return
+    if (e.target !== host && e.target !== labelCanvas && !isProxy(e.target)) {
+      unlockContext()
+      return
+    }
     const p = local(e)
     if (e.pointerType === "touch") {
+      unlockContext()
       e.preventDefault()
       touches.set(e.pointerId, p)
       capture(e.pointerId)
@@ -354,12 +450,30 @@
     }
     const pan = e.button === 1 || (e.button === 0 && ui.space) || (e.button === 2 && prefs.rightClickToPan)
     if (pan) {
+      unlockContext()
       e.preventDefault()
       gesture = { kind: "pan", id: e.pointerId, lastX: e.clientX, lastY: e.clientY }
       ui.panning = true
       capture(e.pointerId)
       return
     }
+    const contextClick = e.button === 2 || (e.button === 0 && e.ctrlKey)
+    if (contextClick) {
+      if (!prefs.rightClickToPan) {
+        const world = screenToWorld(p.x, p.y)
+        const hit = imageAt(world.x, world.y)?.id ?? null
+        ui.hoverImage = hit
+        clearProxyTimer()
+        if (hit) {
+          proxyId = hit
+        } else {
+          unlockContext()
+          proxyId = null
+        }
+      }
+      return
+    }
+    unlockContext()
     if (e.button !== 0) return
     if (ui.open) {
       ui.open = null
@@ -455,6 +569,7 @@
       return
     }
     if (!e.buttons) {
+      unlockContext()
       const hover = imageAt(world.x, world.y)?.id ?? null
       if (hover !== ui.hoverImage) ui.hoverImage = hover
     }
@@ -547,8 +662,27 @@
   }
 
   function onPointerLeave() {
-    ui.hoverImage = null
     doc.cursor(null)
+    // Keep the proxy <img> mounted if the pointer left the page into an open OS context menu.
+    if (!contextLock) ui.hoverImage = null
+  }
+
+  function onContextMenu(e: MouseEvent) {
+    if (prefs.rightClickToPan || touches.size > 0) {
+      e.preventDefault()
+      return
+    }
+    const p = local(e)
+    const world = screenToWorld(p.x, p.y)
+    const hit = imageAt(world.x, world.y)?.id ?? null
+    ui.hoverImage = hit
+    if (hit && isProxy(e.target)) {
+      contextLock = true
+      proxyId = hit
+      contextIds = visibleImageIds(world)
+    } else {
+      unlockContext()
+    }
   }
 
   // ---------- wheel ----------
@@ -556,12 +690,16 @@
   // Same as Runic: ctrl (pinch), cmd or scroll-to-zoom zooms at the cursor, anything else pans.
   function onWheel(e: WheelEvent) {
     e.preventDefault()
+    unlockContext()
     const p = local(e)
     if (e.ctrlKey || e.metaKey || prefs.scrollToZoom) {
       setCamera(scaleAt(view.camera, p.x, p.y, zoomFactor(e.deltaY, e.ctrlKey, prefs.invertZoom), minZoom()))
-      return
+    } else {
+      setCamera(wheelPan(view.camera, e.deltaX, e.deltaY, e.deltaMode))
     }
-    setCamera(wheelPan(view.camera, e.deltaX, e.deltaY, e.deltaMode))
+    const world = screenToWorld(p.x, p.y)
+    const hover = imageAt(world.x, world.y)?.id ?? null
+    if (hover !== ui.hoverImage) ui.hoverImage = hover
   }
 
   // Desktop Safari trackpad pinch (mobile Safari touch pinch is handled via Pointer Events above).
@@ -587,6 +725,7 @@
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === "Escape") {
+      unlockContext()
       ui.draft = null
       ui.open = null
       return
@@ -652,6 +791,7 @@
     return () => {
       disposed = true
       clearHold()
+      clearProxyTimer()
       ro.disconnect()
       mq.removeEventListener("change", onDpr)
       window.visualViewport?.removeEventListener("resize", syncViewport)
@@ -673,12 +813,34 @@
   onpointerup={onPointerUp}
   onpointercancel={onPointerCancel}
   onpointerleave={onPointerLeave}
-  oncontextmenu={(e) => (prefs.rightClickToPan || touches.size > 0) && e.preventDefault()}
+  oncontextmenu={onContextMenu}
   onauxclick={(e) => e.button === 1 && e.preventDefault()}
   role="application"
 >
   <canvas class="layer" bind:this={gpuCanvas}></canvas>
   <canvas class="layer" bind:this={labelCanvas}></canvas>
+  {#each proxies as item (`${item.id}:${item.asset}`)}
+    <img
+      class="proxy-image"
+      src="/assets/{item.asset}"
+      alt={item.title}
+      data-image-id={item.id}
+      data-asset={item.asset}
+      draggable="false"
+      decoding="async"
+      aria-hidden="true"
+      style:--wx={item.rect.x}
+      style:--wy={item.rect.y}
+      style:--ww={item.rect.w}
+      style:--wh={item.rect.h}
+      onload={(e) => {
+        const asset = e.currentTarget.getAttribute("data-asset")
+        if (!asset) return
+        if (loadedAssets.size > 512) loadedAssets.clear()
+        loadedAssets.add(asset)
+      }}
+    />
+  {/each}
   <CommentLayer />
   <Cursors />
   {#if perf.show}
@@ -713,6 +875,24 @@
     width: 100%;
     height: 100%;
     pointer-events: none;
+  }
+  .proxy-image {
+    position: absolute;
+    --x0: max(0px, calc(var(--wx) * var(--s) * 1px + var(--cx)));
+    --y0: max(0px, calc(var(--wy) * var(--s) * 1px + var(--cy)));
+    --x1: min(100%, calc((var(--wx) + var(--ww)) * var(--s) * 1px + var(--cx)));
+    --y1: min(100%, calc((var(--wy) + var(--wh)) * var(--s) * 1px + var(--cy)));
+    left: var(--x0);
+    top: var(--y0);
+    width: max(0px, calc(var(--x1) - var(--x0)));
+    height: max(0px, calc(var(--y1) - var(--y0)));
+    opacity: 0.001;
+    pointer-events: auto;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+    cursor: inherit;
   }
   .error {
     position: absolute;

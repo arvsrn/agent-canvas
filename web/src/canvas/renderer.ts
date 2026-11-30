@@ -1,4 +1,4 @@
-import { SQUARES, tierFor } from "../../../shared/assets"
+import { SQUARES, TIERS, tierFor } from "../../../shared/assets"
 import { Atlas, nearest } from "./atlas"
 import type { Camera } from "./camera"
 import { assetHashes, type Scene } from "./scene"
@@ -607,7 +607,9 @@ export class Renderer {
         if (dedicatedLeft <= 0) continue
         dedicatedLeft--
         loading[asset]! |= bit
-        void this.#loadDedicated(asset, this.#wantTier[k]!)
+        const tier = this.#wantTier[k]!
+        const full = tier >= scene.widths[this.#wantScene[k]!]! || tier > TIERS[TIERS.length - 1]!
+        void this.#loadDedicated(asset, tier, full)
         continue
       }
       if (batchesLeft <= 0) continue
@@ -788,14 +790,15 @@ export class Renderer {
     this.#device.queue.submit([encoder.finish()])
   }
 
-  async #loadDedicated(asset: number, tier: number) {
+  async #loadDedicated(asset: number, tier: number, full: boolean) {
     this.#dedicatedLoads++
     const epoch = this.#epoch
     const bit = 1 << DEDICATED
     const ac = new AbortController()
     this.#dedicatedControllers.set(asset, ac)
     try {
-      const res = await fetch(`/assets/${assetHashes[asset]}?w=${tier}`, { signal: ac.signal })
+      const url = full ? `/assets/${assetHashes[asset]}` : `/assets/${assetHashes[asset]}?w=${tier}`
+      const res = await fetch(url, { signal: ac.signal })
       if (!res.ok) throw new Error(`${res.status}`)
       const blob = await res.blob()
       if (ac.signal.aborted || this.lost || epoch !== this.#epoch) return
