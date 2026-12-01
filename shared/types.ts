@@ -83,6 +83,7 @@ export type ClientMessage =
   | { t: "comment.create"; id: string; anchor: Anchor; body: string }
   | { t: "comment.update"; id: string; body: string }
   | { t: "comment.delete"; id: string }
+  | { t: "review.done" }
 
 export type ServerMessage =
   | { t: "snapshot"; doc: Doc }
@@ -97,3 +98,4 @@ export type ServerMessage =
   | { t: "comment.remove"; id: string }
   | { t: "peers"; peers: Peer[] }
   | { t: "cursor"; id: string; cursor: { x: number; y: number } | null }
+  | { t: "watchers"; count: number }

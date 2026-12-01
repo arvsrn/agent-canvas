@@ -12,6 +12,9 @@
   let path = $state(location.pathname)
   let copied = $state(false)
   let copyTimer: ReturnType<typeof setTimeout> | null = null
+  let reviewSent = $state(false)
+  let reviewTimer: ReturnType<typeof setTimeout> | null = null
+  const unaddressedCount = $derived(doc.comments.filter((c) => c.status !== "addressed").length)
   const fileId = $derived(path.match(/^\/f\/([^/]+)/)?.[1] ? decodeURIComponent(path.match(/^\/f\/([^/]+)/)![1]!) : null)
 
   export function navigate(to: string) {
@@ -25,6 +28,13 @@
     copied = true
     if (copyTimer) clearTimeout(copyTimer)
     copyTimer = setTimeout(() => (copied = false), 1200)
+  }
+
+  function finishReview() {
+    doc.finishReview()
+    reviewSent = true
+    if (reviewTimer) clearTimeout(reviewTimer)
+    reviewTimer = setTimeout(() => (reviewSent = false), 1500)
   }
 
   $effect(() => {
@@ -113,6 +123,22 @@
 
   {#if doc.status === "offline"}
     <div class="offline">Reconnecting…</div>
+  {:else if doc.status === "ready" && doc.watchers > 0}
+    <div class="watch-toast">
+      <span class="watch-dot" aria-hidden="true"></span>
+      <span class="watch-label">
+        {#if reviewSent}
+          Sent to agent
+        {:else if unaddressedCount > 0}
+          {unaddressedCount} comment{unaddressedCount === 1 ? "" : "s"} ready
+        {:else}
+          Agent is watching
+        {/if}
+      </span>
+      <button class="copy-btn" onclick={finishReview} disabled={reviewSent}>
+        {reviewSent ? "Sent" : "Done reviewing"}
+      </button>
+    </div>
   {/if}
 </main>
 
@@ -226,5 +252,35 @@
     backdrop-filter: blur(14px);
     font-size: var(--font-size-ui);
     color: var(--text-2);
+  }
+  .watch-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 4px 5px 4px 12px;
+    border-radius: var(--floating-radius);
+    background: var(--surface-floating);
+    border: 1px solid var(--border-floating);
+    box-shadow: var(--shadow-floating);
+    backdrop-filter: blur(14px);
+    font-size: var(--font-size-ui);
+    color: var(--text);
+  }
+  .watch-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    flex: none;
+  }
+  .watch-label {
+    color: var(--text-2);
+    white-space: nowrap;
   }
 </style>

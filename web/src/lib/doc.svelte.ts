@@ -13,6 +13,7 @@ class DocState {
   comments = $state.raw<Comment[]>([])
   peers = $state<Peer[]>([])
   cursors = $state<Record<string, { x: number; y: number } | null>>({})
+  watchers = $state(0)
   /** Bumped on any section or image change. Sections and images are plain maps for the renderer. */
   version = $state(0)
   sections = new Map<string, Section>()
@@ -59,6 +60,7 @@ class DocState {
     this.comments = []
     this.peers = []
     this.cursors = {}
+    this.watchers = 0
     this.version++
     this.status = "connecting"
     this.#connect()
@@ -143,6 +145,9 @@ class DocState {
       case "cursor":
         if (m.id !== me.id) this.cursors[m.id] = m.cursor
         break
+      case "watchers":
+        this.watchers = m.count
+        break
     }
   }
 
@@ -177,6 +182,10 @@ class DocState {
 
   cursor(point: { x: number; y: number } | null) {
     this.send(point ? { t: "cursor", x: point.x, y: point.y } : { t: "cursor", x: null, y: null })
+  }
+
+  finishReview() {
+    this.send({ t: "review.done" })
   }
 }
 

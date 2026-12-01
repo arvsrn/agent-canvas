@@ -12,6 +12,70 @@ const DIST = join(import.meta.dir, "..", "web", "dist")
 type Conn = { file: string; client: Author | null; cursor: { x: number; y: number } | null; off: (() => void)[] }
 
 const rooms = new Map<string, Set<ServerWebSocket<Conn>>>()
+type Watcher = (event: string, data: unknown) => void
+const watchers = new Map<string, Set<Watcher>>()
+
+function broadcastWatchers(file: string) {
+  broadcast(file, { t: "watchers", count: watchers.get(file)?.size ?? 0 })
+}
+
+function watchFile(req: Request, file: string) {
+  store.requireFile(file)
+  const enc = new TextEncoder()
+  let cleanup = () => {}
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (chunk: string) => {
+        try {
+          controller.enqueue(enc.encode(chunk))
+        } catch {
+          cleanup()
+        }
+      }
+      const onEvent: Watcher = (event, data) => {
+        write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      }
+      const set = watchers.get(file) ?? new Set<Watcher>()
+      set.add(onEvent)
+      watchers.set(file, set)
+      broadcastWatchers(file)
+      write(`: watching ${file}\n\n`)
+      const ping = setInterval(() => write(`: ping\n\n`), 25_000)
+      ping.unref?.()
+      let closed = false
+      cleanup = () => {
+        if (closed) return
+        closed = true
+        clearInterval(ping)
+        set.delete(onEvent)
+        if (!set.size) watchers.delete(file)
+        broadcastWatchers(file)
+        try {
+          controller.close()
+        } catch {}
+      }
+      req.signal.addEventListener("abort", cleanup, { once: true })
+    },
+    cancel() {
+      cleanup()
+    },
+  })
+  return new Response(stream, {
+    headers: {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    },
+  })
+}
+
+function notifyReviewDone(file: string, author: Author | null) {
+  const set = watchers.get(file)
+  if (!set?.size) return
+  const comments = store.listComments(file).filter((c) => c.status !== "addressed")
+  const payload = { file, by: author?.name ?? null, comments, at: Date.now() }
+  for (const fn of [...set]) fn("review.done", payload)
+}
 
 // One store event goes to every open tab; encode it once rather than once per tab.
 const encoded = new WeakMap<ServerMessage, string>()
@@ -103,6 +167,9 @@ const server = Bun.serve<Conn>({
       const uploadMatch = path.match(/^\/api\/files\/([^/]+)\/images$/)
       if (uploadMatch && req.method === "POST") return await upload(req, decodeURIComponent(uploadMatch[1]!))
 
+      const watchMatch = path.match(/^\/api\/files\/([^/]+)\/watch$/)
+      if (watchMatch && req.method === "GET") return watchFile(req, decodeURIComponent(watchMatch[1]!))
+
       const assetMatch = path.match(/^\/assets\/([a-f0-9]{32})$/)
       if (assetMatch) {
         const asset = getAsset(assetMatch[1]!)
@@ -151,6 +218,7 @@ const server = Bun.serve<Conn>({
       send(ws, { t: "files", files: store.listFiles() })
       const doc = store.getDoc(file)
       send(ws, doc ? { t: "snapshot", doc } : { t: "missing" })
+      send(ws, { t: "watchers", count: watchers.get(file)?.size ?? 0 })
     },
     message(ws, raw) {
       let message: ClientMessage
@@ -185,6 +253,9 @@ const server = Bun.serve<Conn>({
             break
           case "comment.delete":
             store.deleteComment(file, message.id)
+            break
+          case "review.done":
+            notifyReviewDone(file, ws.data.client)
             break
         }
       } catch (error) {

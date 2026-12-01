@@ -365,6 +365,49 @@ async function listTools() {
   }
 }
 
+async function watch(file: string | undefined, asJson: boolean) {
+  if (!file) return fail("Usage: agent-canvas watch <file> [--json]")
+  if (!(await health())) return fail("agent-canvas isn't running. Start it with: agent-canvas start")
+  const res = await fetch(`${URL_BASE}/api/files/${encodeURIComponent(file)}/watch`, {
+    headers: { accept: "text/event-stream" },
+  })
+  if (!res.ok || !res.body) return fail(`Could not watch "${file}": ${await res.text()}`)
+  console.error(`Watching ${file}… waiting for "Done reviewing" on the canvas (${URL_BASE}/f/${encodeURIComponent(file)})`)
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ""
+  let event = ""
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += dec.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).replace(/\r$/, "")
+      buf = buf.slice(idx + 1)
+      if (line.startsWith("event:")) event = line.slice(6).trim()
+      else if (line.startsWith("data:") && event === "review.done") {
+        const raw = line.slice(5).trim()
+        await reader.cancel().catch(() => {})
+        if (asJson) {
+          say(raw)
+        } else {
+          const data = JSON.parse(raw) as {
+            file: string
+            by: string | null
+            comments: { id: string; status: string; author: { name: string }; body: string; anchor: { image: string | null } }[]
+          }
+          say(`Review done on ${data.file}${data.by ? ` by ${data.by}` : ""} — ${data.comments.length} unaddressed comment${data.comments.length === 1 ? "" : "s"}:`)
+          for (const c of data.comments) {
+            say(`  [${c.id}] (${c.status}) ${c.author.name}${c.anchor.image ? ` on ${c.anchor.image}` : ""}: ${c.body}`)
+          }
+        }
+        process.exit(0)
+      } else if (line === "") event = ""
+    }
+  }
+}
+
 // ---------- main ----------
 
 const [command = "help", ...rest] = process.argv.slice(2)
@@ -414,6 +457,9 @@ switch (command) {
   case "tools":
     await listTools()
     break
+  case "watch":
+    await watch(rest.find((a) => !a.startsWith("-")), rest.includes("--json"))
+    break
   case "gc": {
     if (!(await health())) fail("agent-canvas isn't running. Start it with: agent-canvas start")
     const dryRun = rest.includes("--dry-run")
@@ -440,6 +486,7 @@ switch (command) {
   uninstall           remove the background service (keeps your canvases)
   tools               list the MCP tools
   call <tool> [json]  use an MCP tool from the shell, e.g. agent-canvas call list_files
+  watch <file>        wait until the person clicks "Done reviewing" on a file, then print comments
 
 Data: ${DATA}   Port: ${PORT} (AGENT_CANVAS_PORT)   Home: ${HOME} (AGENT_CANVAS_HOME)`)
 }
