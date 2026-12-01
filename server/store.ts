@@ -421,7 +421,7 @@ function applyOrder(file: string, section: string, order: string[], quiet?: Set<
 function updateImageRow(file: string, image: Image, broadcast = true) {
   db.query(
     `update images set id = ?, section = ?, ord = ?, x = ?, y = ?, title = ?, description = ?, tags = ?, source = ?,
-     scale = ?, display_width = ?, updated_at = ? where file = ? and id = ?`,
+     asset = ?, width = ?, height = ?, scale = ?, display_width = ?, updated_at = ? where file = ? and id = ?`,
   ).run(
     image.id,
     image.section,
@@ -432,6 +432,9 @@ function updateImageRow(file: string, image: Image, broadcast = true) {
     image.description,
     JSON.stringify(image.tags),
     image.source,
+    image.asset,
+    image.width,
+    image.height,
     image.scale,
     image.displayWidth,
     image.updatedAt,
@@ -534,6 +537,8 @@ export type ImagePatch = {
   scale?: number
   /** null goes back to the size from scale. */
   displayWidth?: number | null
+  /** Replaces the image file in place while keeping its position and comments. */
+  asset?: { hash: string; width: number; height: number; scale: number }
 }
 
 export function updateImages(file: string, patches: ImagePatch[]): Image[] {
@@ -554,7 +559,10 @@ export function updateImages(file: string, patches: ImagePatch[]): Image[] {
       description: patch.description ?? image.description,
       tags: patch.tags ?? image.tags,
       source: patch.source ?? image.source,
-      scale: patch.scale ?? image.scale,
+      asset: patch.asset?.hash ?? image.asset,
+      width: patch.asset?.width ?? image.width,
+      height: patch.asset?.height ?? image.height,
+      scale: patch.scale ?? (patch.asset ? patch.asset.scale : image.scale),
       displayWidth: patch.displayWidth !== undefined ? patch.displayWidth : image.displayWidth,
       updatedAt: Date.now(),
     }

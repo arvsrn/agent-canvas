@@ -33,7 +33,7 @@ upsert_section({ file, id: "dialogs-light", title: "Dialogs, light mode", column
 upsert_section({ file, id: "dialogs-dark", title: "Dialogs, dark mode", columns: 3, place: { to: "dialogs-light", side: "right" } })
 add_images({ file, section: "dialogs-light", images: [{ id: "settings-light", path: "/abs/path.png", title: "Settings dialog, General tab, light mode", scale: 2 }] })
 move_images({ file, ids: ["error-toast"], section: "toasts", index: 0 })
-update_images({ file, images: [{ id: "settings-light", title: "…", scale: 2 }] }) // or displayWidth: 2400 to shrink a poster
+update_images({ file, images: [{ id: "settings-light", path: "/abs/new.png", title: "…" }] }) // replaces file in place, keeping comments
 view({ file, section: "dialogs-light" })
 list_comments({ file }) · view_comments({ file, ids }) · mark_comments({ file, ids, status: "addressed" })
 search_images({ query: "settings providers dark" })

@@ -62,6 +62,34 @@ describe("store", () => {
     const comments = store.listComments("f2")
     expect(comments[0]?.anchor.image).toBe("renamed")
   })
+
+  test("replacing an image's asset keeps its position and comments", () => {
+    store.createFile({ id: "f-replace", name: "Replace" })
+    store.upsertSection("f-replace", { id: "s1", title: "One" })
+    store.addImages(
+      "f-replace",
+      [
+        { id: "first", title: "First", asset: fakeAsset(20) },
+        { id: "second", title: "Second", asset: fakeAsset(21) },
+      ],
+      { section: "s1" },
+    )
+    store.createComment("f-replace", {
+      anchor: { image: "first", x: 0.25, y: 0.5 },
+      body: "fix padding",
+      author: { id: "u1", name: "Alice" },
+    })
+
+    const nextAsset = { hash: "b".repeat(32), width: 1200, height: 900, scale: 1 }
+    const [updated] = store.updateImages("f-replace", [{ id: "first", asset: nextAsset }])
+    expect(updated!.asset).toBe(nextAsset.hash)
+    expect(updated!.width).toBe(1200)
+    expect(updated!.height).toBe(900)
+    expect(updated!.scale).toBe(1)
+    expect(updated!.order).toBe(0)
+    expect(store.listImages("f-replace").map((i) => i.id)).toEqual(["first", "second"])
+    expect(store.listComments("f-replace")[0]?.anchor.image).toBe("first")
+  })
 })
 
 describe("moving a section out of a stack", () => {

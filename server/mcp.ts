@@ -525,7 +525,7 @@ function createServer() {
 
   tool(
     "update_images",
-    "Change titles, descriptions, tags, source, scale, display width or ids of images. Comments follow a renamed id.",
+    "Change titles, descriptions, tags, source, scale, display width or ids of images, or replace an image's file in place (path, url or data) while keeping its position and comments. Comments follow a renamed id.",
     {
       file: fileArg,
       images: z
@@ -533,6 +533,9 @@ function createServer() {
           z.object({
             id: z.string(),
             newId: z.string().optional(),
+            path: z.string().optional().describe("Replace the image file from a local path"),
+            url: z.string().optional().describe("Replace the image file from a URL"),
+            data: z.string().optional().describe("Replace the image file from base64 or a data URL"),
             title: z.string().min(1).optional(),
             description: z.string().optional(),
             tags: z.array(z.string()).optional(),
@@ -543,9 +546,41 @@ function createServer() {
         )
         .min(1),
     },
-    ({ file, images }) => {
-      const updated = store.updateImages(file, images)
-      return text(updated.map((i) => describeImage(i)).join("\n"))
+    async ({ file, images }) => {
+      store.requireFile(file)
+      const patches: store.ImagePatch[] = []
+      const replaced: number[] = []
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i]!
+        if (img.path || img.url || img.data) {
+          patches.push({ ...img, asset: await ingest(await loadSource(img)) })
+          replaced.push(i)
+        } else {
+          patches.push(img)
+        }
+      }
+      const updated = store.updateImages(file, patches)
+      const replacedImages = replaced.map((i) => updated[i]!)
+      const explicit = new Set(
+        replaced
+          .filter((i) => images[i]?.scale !== undefined || images[i]?.displayWidth !== undefined)
+          .map((i) => updated[i]!.id),
+      )
+      const warnings: string[] = []
+      if (replacedImages.length) {
+        const sNote = scaleNotes(file, replacedImages, explicit)
+        if (sNote) warnings.push(sNote)
+        const bySection = new Map<string, string[]>()
+        for (const img of replacedImages) {
+          if (!img.section) continue
+          bySection.set(img.section, [...(bySection.get(img.section) ?? []), img.id])
+        }
+        for (const [sec, ids] of bySection) warnings.push(...widthNotes(file, sec, ids))
+      }
+      const lines = updated.map((i) => describeImage(i)).join("\n")
+      const warn = warnings.map((w) => `\n${w}`).join("")
+      const next = replacedImages.length ? `\n${NEXT_VIEW}` : ""
+      return text(`${lines}${warn}${next}`)
     },
   )
 

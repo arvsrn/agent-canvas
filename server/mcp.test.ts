@@ -106,6 +106,39 @@ describe("display width", () => {
   })
 })
 
+describe("in-place image replacement", () => {
+  test("update_images replaces an image's file in place while keeping comments and order", async () => {
+    await call("create_file", { id: "mcp-replace", name: "Replace" })
+    await call("upsert_section", { file: "mcp-replace", id: "shots", title: "Shots", columns: 2 })
+    const v1 = await png("replace-v1.png", 1600, 1000, 144)
+    const v2 = await png("replace-v2.png", 1800, 1200, 144)
+    const other = await png("replace-other.png", 1600, 1000, 144)
+    await call("add_images", {
+      file: "mcp-replace",
+      section: "shots",
+      images: [
+        { id: "shot-1", path: v1, title: "Shot 1" },
+        { id: "shot-2", path: other, title: "Shot 2" },
+      ],
+    })
+    const before = await call("overview", { file: "mcp-replace" })
+    expect(before.text).toContain("1600×1000 @2x")
+
+    const replaced = await call("update_images", {
+      file: "mcp-replace",
+      images: [{ id: "shot-1", path: v2 }],
+    })
+    expect(replaced.isError).toBe(false)
+    expect(replaced.text).toContain("1800×1200 @2x")
+    expect(replaced.text).toContain("call view")
+
+    const after = await call("overview", { file: "mcp-replace" })
+    const ids = after.data!.sections[0].images.map((i: any) => i.id)
+    expect(ids).toEqual(["shot-1", "shot-2"])
+    expect(after.data!.sections[0].images[0].width).toBe(1800)
+  })
+})
+
 describe("links", () => {
   test("say whether they point at an image or a section", () => {
     expect(fileUrl("f", { image: "a" })).toEndWith("/f/f?image=a")
