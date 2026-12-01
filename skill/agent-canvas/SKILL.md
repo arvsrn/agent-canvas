@@ -20,7 +20,7 @@ The canvas server runs in the background (port 4747). If the agent-canvas tools 
 ## The usual flow
 
 1. `list_files`: reuse a file when the work belongs to it, otherwise `create_file`.
-2. `upsert_section` for each group (a section must exist before you add images to it).
+2. `upsert_sections` (or `upsert_section`) for the groups (a section must exist before you add images to it).
 3. `add_images` with all the images for a section in one call. PNG, JPEG, WebP, GIF, AVIF and SVG all work. Read the result: it warns when sizes look wrong.
 4. `view` the file or section and fix what looks off.
 5. Give the person the link.

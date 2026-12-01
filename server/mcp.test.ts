@@ -139,6 +139,31 @@ describe("in-place image replacement", () => {
   })
 })
 
+describe("batch upsert_sections", () => {
+  test("creates and places multiple sections in order in one call", async () => {
+    await call("create_file", { id: "mcp-batch-sec", name: "Batch sections" })
+    const res = await call("upsert_sections", {
+      file: "mcp-batch-sec",
+      sections: [
+        { id: "light", title: "Settings, light mode", columns: 3 },
+        { id: "dark", title: "Settings, dark mode", columns: 3, place: { to: "light", side: "right" } },
+      ],
+    })
+    expect(res.isError).toBe(false)
+    expect(res.data!.sections.length).toBe(2)
+    expect(res.data!.sections[0].created).toBe(true)
+    expect(res.data!.sections[1].created).toBe(true)
+    expect(res.data!.sections[1].bounds.x).toBeGreaterThan(res.data!.sections[0].bounds.x)
+
+    const upd = await call("upsert_sections", {
+      file: "mcp-batch-sec",
+      sections: [{ id: "dark", columns: 2 }],
+    })
+    expect(upd.data!.sections[0].created).toBe(false)
+    expect(upd.text).toContain("call view")
+  })
+})
+
 describe("links", () => {
   test("say whether they point at an image or a section", () => {
     expect(fileUrl("f", { image: "a" })).toEndWith("/f/f?image=a")

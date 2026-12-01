@@ -16,7 +16,7 @@ export const INSTRUCTIONS = `agent-canvas is a shared canvas for showing images 
 Files hold sections; sections hold images in an automatic grid (you never position images inside a section).
 Images can also sit loose on the canvas at x/y, but prefer sections.
 
-Putting images up: list_files (reuse a file that fits the work) or create_file, then upsert_section for each group, then add_images, then view to check it, then give the person the url.
+Putting images up: list_files (reuse a file that fits the work) or create_file, then upsert_sections (or upsert_section) for the groups, then add_images, then view to check it, then give the person the url.
 
 - Ids are yours to choose: short, lowercase, meaningful slugs (e.g. "settings-dark-empty"). Remember them so you can refer to images later without looking them up.
 - Titles say exactly what the image shows, in plain words, with what sets it apart from its neighbours first: "Settings dialog, Providers tab, no API keys, dark mode". Keep them under about 40 characters: zoomed out, the canvas cuts titles to the image's width. No marketing words, no "showcasing", no emoji.
@@ -631,24 +631,27 @@ function createServer() {
     },
   )
 
+  const sectionInputSchema = {
+    id: z.string().optional().describe("Section slug; generated from the title if omitted"),
+    title: z.string().optional().describe("Required when creating"),
+    columns: z.number().int().min(1).max(40).optional().describe("Default 4"),
+    gap: z.number().min(0).max(1000).optional().describe("Space between images, default 48"),
+    place: z
+      .object({ to: z.string().describe("Another section id"), side: sideSchema, gap: z.number().min(0).optional().describe("Default 160") })
+      .nullable()
+      .optional(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+  }
+
+  const sectionOut = z.object({ id: z.string(), created: z.boolean(), bounds: rectOut, url: z.string() })
+
   tool(
     "upsert_section",
     `Create a section, or update one by id. Sections lay out their images in a grid with \`columns\` columns, each as wide as its widest image. Images always show at their real size. The section grows to fit.
 Placement: "place" puts it next to another section (it follows that section when it grows); x/y puts it at a fixed spot. A new section with neither goes below the last section.
 Updating: pass the id and only the fields to change; the rest stay as they are. A new place moves the section next to another one; x/y pins it at a fixed spot and drops its place. When a section placed in a stack moves away, the section stacked below it takes its old slot, so "put X first" is one call; sections beside it (left/right) move with it. A placement that would make a loop is refused.`,
-    {
-      file: fileArg,
-      id: z.string().optional().describe("Section slug; generated from the title if omitted"),
-      title: z.string().optional().describe("Required when creating"),
-      columns: z.number().int().min(1).max(40).optional().describe("Default 4"),
-      gap: z.number().min(0).max(1000).optional().describe("Space between images, default 48"),
-      place: z
-        .object({ to: z.string().describe("Another section id"), side: sideSchema, gap: z.number().min(0).optional().describe("Default 160") })
-        .nullable()
-        .optional(),
-      x: z.number().optional(),
-      y: z.number().optional(),
-    },
+    { file: fileArg, ...sectionInputSchema },
     ({ file, ...input }) => {
       const existed = input.id ? !!store.getSection(file, input.id) : false
       const section = store.upsertSection(file, input)
@@ -659,7 +662,38 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       )
     },
     false,
-    { id: z.string(), created: z.boolean(), bounds: rectOut, url: z.string() },
+    sectionOut.shape,
+  )
+
+  tool(
+    "upsert_sections",
+    "Create or update multiple sections in one call, in order (so later entries can reference earlier ones in place.to).",
+    {
+      file: fileArg,
+      sections: z.array(z.object(sectionInputSchema)).min(1),
+    },
+    ({ file, sections }) => {
+      store.requireFile(file)
+      const results: { section: ReturnType<typeof store.upsertSection>; created: boolean }[] = []
+      for (const input of sections) {
+        const existed = input.id ? !!store.getSection(file, input.id) : false
+        results.push({ section: store.upsertSection(file, input), created: !existed })
+      }
+      const lay = store.docLayout(file)
+      const anyUpdated = results.some((r) => !r.created)
+      const data = results.map(({ section, created }) => {
+        const r = lay.sections.get(section.id)!
+        return { id: section.id, created, bounds: rectData(r), url: sectionUrl(file, section.id) }
+      })
+      const lines = results.map(({ section, created }, i) => {
+        const b = data[i]!.bounds
+        return `${created ? "Created" : "Updated"} section ${section.id} "${section.title}" · ${section.columns} columns · bounds ${b.x},${b.y} ${b.w}×${b.h}`
+      })
+      const url = data[0]?.url ?? fileUrl(file)
+      return both(`${lines.join("\n")}\n${url}${anyUpdated ? `\n${NEXT_VIEW}` : ""}`, { sections: data, url })
+    },
+    false,
+    { sections: z.array(sectionOut), url: z.string() },
   )
 
   tool(
