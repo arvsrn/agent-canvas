@@ -3,6 +3,7 @@
   import type { Comment } from "../../../shared/types"
   import { worldToScreen, view, fitRect } from "../canvas/view.svelte"
   import { doc } from "../lib/doc.svelte"
+  import { ago } from "../lib/format"
   import { palette } from "../lib/identity.svelte"
   import { prefs } from "../lib/prefs.svelte"
   import { ui } from "../lib/ui.svelte"
@@ -149,10 +150,14 @@
           style:--color={palette(c.author.id).solid}
         ></div>
       {/if}
-      <div class="world" style={at(item.x, item.y)}>
+      {@const expanded = hovered === c.id && ui.open !== c.id}
+      {@const unread = c.status === "open"}
+      <div class="world" class:raised={active} style={at(item.x, item.y)}>
         <button
           class="pin"
-          class:active
+          class:unread
+          class:active={ui.open === c.id}
+          class:expanded
           class:addressed={c.status === "addressed"}
           onpointerdown={stop}
           onclick={() => {
@@ -163,21 +168,23 @@
           onpointerleave={() => hovered === c.id && (hovered = null)}
           aria-label="Comment by {c.author.name}"
         >
-          <Avatar id={c.author.id} size={24} />
-          {#if c.status === "read"}
-            <span class="badge read" title="Seen by an agent"></span>
+          <span class="pin-avatar">
+            <Avatar id={c.author.id} size={24} />
+          </span>
+          {#if expanded}
+            <span class="pin-card">
+              <span class="pin-head">
+                <span class="pin-name">{c.author.name}</span>
+                <span class="pin-time">{ago(c.createdAt)}</span>
+              </span>
+              <span class="pin-body">{c.body}</span>
+            </span>
           {:else if c.status === "addressed"}
             <span class="badge done" title="Addressed by an agent">
               <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 5.2 4.1 7.2 8 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </span>
           {/if}
         </button>
-        {#if hovered === c.id && ui.open !== c.id}
-          <div class="preview">
-            <div class="preview-name">{c.author.name}</div>
-            <div class="preview-body">{c.body}</div>
-          </div>
-        {/if}
       </div>
     {:else}
       {@const showCount = !idle || hovered === cluster.items[0]!.comment.id}
@@ -247,49 +254,121 @@
     border: none;
     cursor: pointer;
   }
+  .world.raised {
+    z-index: 5;
+  }
   .pin {
-    width: 32px;
-    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
     transform: translate(0, -100%);
-    border-radius: 50% 50% 50% 0;
+    border-radius: 16px 16px 16px 2px;
     background: var(--surface);
+    color: var(--text-strong);
     box-shadow: var(--pin-shadow);
-    display: grid;
-    place-items: center;
-    transition: transform 0.12s ease, opacity 0.12s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: left;
+    transition: transform 0.12s ease, opacity 0.12s, box-shadow 0.12s ease;
     transform-origin: 0 100%;
   }
-  .pin:hover,
-  .pin.active {
-    transform: translate(0, -100%) scale(1.08);
+  .pin.unread {
+    background: var(--accent-indicator);
+    color: #ffffff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 16%), 0 2px 6px rgb(13 153 255 / 24%);
   }
   .pin.active {
     box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
   }
-  .pin.addressed:not(.active):not(:hover) {
+  .pin.unread.active {
+    box-shadow: 0 2px 8px rgb(13 153 255 / 40%), 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-indicator);
+  }
+  .pin.expanded {
+    border-radius: 13px 13px 13px 2px;
+    padding: 12px 16px 12px 44px;
+    align-items: flex-start;
+    justify-content: flex-start;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 3px 8px rgb(0 0 0 / 10%), 0 0 0 0.5px rgb(0 0 0 / 18%);
+  }
+  .pin.addressed:not(.active):not(.expanded) {
     opacity: 0.55;
+  }
+  .pin.addressed .pin-avatar {
+    filter: grayscale(1);
+    opacity: 0.85;
+  }
+  .pin-avatar {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex: none;
+  }
+  .pin.expanded .pin-avatar {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+  }
+  .pin-card {
+    display: flex;
+    flex-direction: column;
+    width: 180px;
+    min-width: 0;
+  }
+  .pin-head {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+  }
+  .pin-name {
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 16px;
+    letter-spacing: 0.005em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pin-time {
+    font-size: 11px;
+    font-weight: 450;
+    line-height: 16px;
+    letter-spacing: 0.005em;
+    color: var(--text-3);
+    white-space: nowrap;
+    flex: none;
+  }
+  .pin.unread .pin-time {
+    color: rgb(255 255 255 / 80%);
+  }
+  .pin-body {
+    font-size: 11px;
+    font-weight: 450;
+    line-height: 16px;
+    letter-spacing: 0.005em;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .badge {
     position: absolute;
-    top: -2px;
-    right: -2px;
-    width: 12px;
-    height: 12px;
+    top: -3px;
+    right: -3px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
     border: 2px solid var(--surface);
     display: grid;
     place-items: center;
     color: white;
   }
-  .badge.read {
-    background: var(--accent-indicator);
-  }
   .badge.done {
     background: var(--success);
-    width: 14px;
-    height: 14px;
-    top: -3px;
-    right: -3px;
   }
   .area {
     position: absolute;
@@ -362,31 +441,5 @@
   .faces.show {
     opacity: 1;
   }
-  .preview {
-    position: absolute;
-    left: 40px;
-    top: -36px;
-    max-width: 260px;
-    padding: 8px 10px;
-    border-radius: var(--popover-radius);
-    background: var(--surface-menu);
-    border: 1px solid var(--border-menu);
-    box-shadow: var(--shadow-menu);
-    backdrop-filter: blur(14px);
-    font-size: var(--font-size-ui);
-    line-height: var(--line-height-ui);
-    color: var(--text);
-  }
-  .preview-name {
-    font-weight: 600;
-    margin-bottom: 2px;
-  }
-  .preview-body {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    white-space: pre-wrap;
-  }
+
 </style>

@@ -57,8 +57,8 @@
   /* Accent & semantic */
   --accent: #3876d0;
   --accent-focus: #6299e8;
-  --accent-indicator: #2e8df2;
-  --accent-wash: rgb(64 144 255 / 16%);
+  --accent-indicator: #0d99ff;
+  --accent-wash: rgb(13 153 255 / 14%);
   --success: #46a758;
   --danger: #ce4a2f;
 
@@ -119,8 +119,8 @@
   /* Accent & semantic */
   --accent: #3876d0;
   --accent-focus: #2a68c1;
-  --accent-indicator: #2e8df2;
-  --accent-wash: rgb(64 144 255 / 12.55%);
+  --accent-indicator: #0d99ff;
+  --accent-wash: rgb(13 153 255 / 18%);
 
   /* Elevation */
   --shadow-raised: 0 0 0 1px rgb(0 0 0 / 5%), 0 2px 6px rgb(0 0 0 / 7.5%);
