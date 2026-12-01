@@ -75,7 +75,7 @@
     <span class="title">Comments</span>
     <button class="icon-btn" onclick={() => (ui.commentsOpen = false)} aria-label="Close comments">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+        <path d="M4.5 11.5L8 8M8 8L11.5 4.5M8 8L4.5 4.5M8 8L11.5 11.5" stroke-linecap="round" stroke="currentColor" />
       </svg>
     </button>
   </header>
@@ -185,10 +185,8 @@
     display: flex;
     flex-direction: column;
     border-radius: 13px;
-    background: var(--surface-floating);
-    border: 1px solid var(--border-floating);
+    background: var(--surface);
     box-shadow: var(--shadow-floating);
-    backdrop-filter: blur(14px);
     overflow: hidden;
     user-select: none;
   }

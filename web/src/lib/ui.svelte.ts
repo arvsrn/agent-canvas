@@ -1,7 +1,7 @@
 import type { Anchor } from "../../../shared/types"
 
 export const ui = $state({
-  draft: null as { anchor: Anchor; text: string } | null,
+  draft: null as { anchor: Anchor; text: string; editingId?: string } | null,
   open: null as string | null,
   hoverImage: null as string | null,
   /** World rect being dragged out for an area comment. */

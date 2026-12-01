@@ -12,11 +12,14 @@
   const filled = $derived((ui.draft?.text.length ?? 0) > 0)
   const canSend = $derived((ui.draft?.text.trim().length ?? 0) > 0)
 
+  const editing = $derived(!!ui.draft?.editingId)
+
   function submit() {
     if (!ui.draft) return
     const text = ui.draft.text.trim()
     if (!text) return
-    doc.createComment(ui.draft.anchor, text)
+    if (ui.draft.editingId) doc.editComment(ui.draft.editingId, text)
+    else doc.createComment(ui.draft.anchor, text)
     ui.draft = null
   }
 
@@ -26,7 +29,9 @@
       submit()
     } else if (e.key === "Escape") {
       e.preventDefault()
+      const id = ui.draft?.editingId ?? null
       ui.draft = null
+      if (id) ui.open = id
     }
   }
 
@@ -37,6 +42,8 @@
 
   onMount(() => {
     textarea.focus()
+    const len = ui.draft?.text.length ?? 0
+    if (len) textarea.setSelectionRange(len, len)
     grow()
   })
 
@@ -58,7 +65,7 @@
     e.preventDefault()
     submit()
   }}
-  aria-label="New comment"
+  aria-label={editing ? "Edit comment" : "New comment"}
 >
   <textarea
     class="input"
@@ -66,8 +73,8 @@
     bind:value={ui.draft!.text}
     oninput={grow}
     onkeydown={onKey}
-    placeholder="Add a comment"
-    aria-label="Add a comment"
+    placeholder={editing ? "Edit comment" : "Add a comment"}
+    aria-label={editing ? "Edit comment" : "Add a comment"}
     rows="1"
   ></textarea>
   <button
@@ -75,7 +82,7 @@
     class="send"
     data-filled={filled ? "true" : undefined}
     disabled={!canSend}
-    aria-label="Post comment"
+    aria-label={editing ? "Save comment" : "Post comment"}
   >
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path
@@ -92,7 +99,7 @@
     width: 32px;
     height: 32px;
     transform: translate(0, -100%);
-    border-radius: 50% 50% 50% 0;
+    border-radius: 16px 16px 16px 2px;
     background: var(--surface);
     box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
     display: grid;

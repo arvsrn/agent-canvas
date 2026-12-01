@@ -22,6 +22,7 @@
     const lay = doc.layout
     const out: Item[] = []
     for (const comment of doc.comments) {
+      if (ui.draft?.editingId === comment.id) continue
       if (!prefs.showAddressed && comment.status === "addressed" && ui.open !== comment.id) continue
       const rect = anchorRect(comment.anchor, lay.images)
       if (!rect) continue
@@ -151,11 +152,9 @@
         ></div>
       {/if}
       {@const expanded = hovered === c.id && ui.open !== c.id}
-      {@const unread = c.status === "open"}
       <div class="world" class:raised={active} style={at(item.x, item.y)}>
         <button
           class="pin"
-          class:unread
           class:active={ui.open === c.id}
           class:expanded
           class:addressed={c.status === "addressed"}
@@ -171,7 +170,7 @@
           <span class="pin-avatar">
             <Avatar id={c.author.id} size={24} />
           </span>
-          {#if expanded}
+          <span class="pin-reveal" aria-hidden={!expanded}>
             <span class="pin-card">
               <span class="pin-head">
                 <span class="pin-name">{c.author.name}</span>
@@ -179,6 +178,9 @@
               </span>
               <span class="pin-body">{c.body}</span>
             </span>
+          </span>
+          {#if c.status === "read"}
+            <span class="badge read" title="Seen by an agent"></span>
           {:else if c.status === "addressed"}
             <span class="badge done" title="Addressed by an agent">
               <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 5.2 4.1 7.2 8 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -200,7 +202,7 @@
           <span class="count" class:show={showCount}>{cluster.items.length}</span>
           <span class="faces" class:show={!showCount}>
             {#each authors(cluster) as id (id)}
-              <Avatar {id} size={18} ring />
+              <Avatar {id} size={24} ring />
             {/each}
           </span>
         </button>
@@ -252,42 +254,45 @@
     position: absolute;
     padding: 0;
     border: none;
-    cursor: pointer;
+    cursor: default;
   }
   .world.raised {
     z-index: 5;
   }
   .pin {
-    min-width: 32px;
-    min-height: 32px;
+    display: inline-grid;
+    grid-template-columns: 24px 0px;
+    align-items: start;
+    gap: 0;
+    padding: 4px;
     transform: translate(0, -100%);
     border-radius: 16px 16px 16px 2px;
     background: var(--surface);
     color: var(--text-strong);
     box-shadow: var(--pin-shadow);
-    display: flex;
-    align-items: center;
-    justify-content: center;
     text-align: left;
-    transition: transform 0.12s ease, opacity 0.12s, box-shadow 0.12s ease;
     transform-origin: 0 100%;
-  }
-  .pin.unread {
-    background: var(--accent-indicator);
-    color: #ffffff;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 16%), 0 2px 6px rgb(13 153 255 / 24%);
+    animation: pin-in 0.18s cubic-bezier(0.2, 0.9, 0.2, 1);
+    transition:
+      grid-template-columns 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      padding 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      gap 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      border-radius 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      box-shadow 0.18s ease,
+      opacity 0.14s ease;
   }
   .pin.active {
     box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
+    transition: none;
   }
-  .pin.unread.active {
-    box-shadow: 0 2px 8px rgb(13 153 255 / 40%), 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-indicator);
+  .pin.active .pin-reveal {
+    transition: none;
   }
   .pin.expanded {
+    grid-template-columns: 24px 180px;
+    gap: 8px;
+    padding: 12px 16px 12px 12px;
     border-radius: 13px 13px 13px 2px;
-    padding: 12px 16px 12px 44px;
-    align-items: flex-start;
-    justify-content: flex-start;
     box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 3px 8px rgb(0 0 0 / 10%), 0 0 0 0.5px rgb(0 0 0 / 18%);
   }
   .pin.addressed:not(.active):not(.expanded) {
@@ -304,16 +309,29 @@
     height: 24px;
     flex: none;
   }
-  .pin.expanded .pin-avatar {
-    position: absolute;
-    left: 12px;
-    top: 12px;
+  .pin-reveal {
+    min-width: 0;
+    display: grid;
+    grid-template-rows: 0fr;
+    overflow: hidden;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      opacity 0.12s ease;
+  }
+  .pin.expanded .pin-reveal {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
+      opacity 0.16s ease 0.04s;
   }
   .pin-card {
     display: flex;
     flex-direction: column;
     width: 180px;
-    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
   }
   .pin-head {
     display: flex;
@@ -339,9 +357,7 @@
     white-space: nowrap;
     flex: none;
   }
-  .pin.unread .pin-time {
-    color: rgb(255 255 255 / 80%);
-  }
+
   .pin-body {
     font-size: 11px;
     font-weight: 450;
@@ -366,10 +382,15 @@
     display: grid;
     place-items: center;
     color: white;
+    transition: opacity 0.12s ease, transform 0.12s ease;
+  }
+  .badge.read {
+    background: var(--accent-indicator);
   }
   .badge.done {
     background: var(--success);
   }
+
   .area {
     position: absolute;
     border: 1.5px solid var(--color);
@@ -411,17 +432,40 @@
       opacity: 1;
     }
   }
+  @keyframes pin-in {
+    from {
+      opacity: 0;
+      transform: translate(0, -100%) scale(0.72);
+    }
+    to {
+      opacity: 1;
+      transform: translate(0, -100%) scale(1);
+    }
+  }
+  @keyframes cluster-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(0.68);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+  }
   .cluster {
-    width: 36px;
-    height: 36px;
+    width: 64px;
+    height: 64px;
     transform: translate(-50%, -50%);
     border-radius: 50%;
     background: var(--surface);
     box-shadow: var(--pin-shadow);
     color: var(--text);
-    font: 600 13px var(--font);
+    font: 600 15px var(--font);
+    animation: cluster-in 0.2s cubic-bezier(0.2, 0.9, 0.2, 1);
+    transition: transform 0.16s cubic-bezier(0.2, 0.9, 0.2, 1), box-shadow 0.16s ease;
   }
   .cluster:hover {
+    transform: translate(-50%, -50%) scale(1.06);
     box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
   }
   .count,
@@ -432,14 +476,16 @@
     align-items: center;
     justify-content: center;
     opacity: 0;
-    transition: opacity 0.3s ease;
+    transform: scale(0.86);
+    transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1);
   }
   .faces :global(.avatar + .avatar) {
-    margin-left: -8px;
+    margin-left: -10px;
   }
   .count.show,
   .faces.show {
     opacity: 1;
+    transform: scale(1);
   }
 
 </style>

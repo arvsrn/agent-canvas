@@ -6,7 +6,7 @@
 :root {
   color-scheme: light;
 
-  --font: "Inter", "InterVariable", system-ui, -apple-system, sans-serif;
+  --font: "InterVariable", "Inter", system-ui, -apple-system, sans-serif;
 
   /* Geometry & density */
   --control-height: 24px;
@@ -121,6 +121,7 @@
   --accent-focus: #2a68c1;
   --accent-indicator: #0d99ff;
   --accent-wash: rgb(13 153 255 / 18%);
+  --success: #52c96d;
 
   /* Elevation */
   --shadow-raised: 0 0 0 1px rgb(0 0 0 / 5%), 0 2px 6px rgb(0 0 0 / 7.5%);
@@ -147,7 +148,7 @@ body,
 
 body {
   font: var(--font-size-ui)/var(--line-height-ui) var(--font);
-  font-feature-settings: "cv11", "ss01";
+  font-feature-settings: "ss01";
   color: var(--text);
   background: var(--canvas);
   -webkit-font-smoothing: antialiased;
