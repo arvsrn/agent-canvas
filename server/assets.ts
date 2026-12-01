@@ -1,5 +1,5 @@
 import sharp, { type Metadata } from "sharp"
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { ASSET_DIR, db } from "./db"
 import { imageWork } from "./limit"
@@ -162,4 +162,73 @@ export function pickTier(asset: Asset, want: number): { path: string; mime: stri
     }
   }
   return { path: assetPath(asset.hash, "full"), mime: asset.mime }
+}
+
+const DEFAULT_GC_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+export type GcResult = { assets: number; files: number; bytes: number }
+
+/**
+ * Removes assets no longer referenced by any image (archived files still reference theirs).
+ * Leaves recent orphans alone by default so in-flight uploads and recent replacements have a grace window.
+ */
+export function gcAssets(opts: { minAgeMs?: number; dryRun?: boolean } = {}): GcResult {
+  const minAgeMs = Math.max(0, opts.minAgeMs ?? DEFAULT_GC_AGE_MS)
+  const cutoff = Date.now() - minAgeMs
+  const dryRun = !!opts.dryRun
+
+  const orphans = db
+    .query("select hash from assets where created_at <= ? and hash not in (select distinct asset from images)")
+    .all(cutoff) as { hash: string }[]
+
+  let files = 0
+  let bytes = 0
+  const removedHashes = new Set<string>()
+
+  for (const { hash } of orphans) {
+    removedHashes.add(hash)
+    const paths = [assetPath(hash, "full"), ...TIERS.map((t) => assetPath(hash, t)), ...SQUARES.map((s) => squarePath(hash, s))]
+    for (const p of paths) {
+      if (!existsSync(p)) continue
+      try {
+        bytes += statSync(p).size
+        files++
+        if (!dryRun) rmSync(p, { force: true })
+      } catch {}
+    }
+    if (!dryRun) db.query("delete from assets where hash = ?").run(hash)
+  }
+
+  // Also sweep any stray files in ASSET_DIR whose hash has no DB row (e.g. from an interrupted ingest).
+  const known = new Set((db.query("select hash from assets").all() as { hash: string }[]).map((r) => r.hash))
+  if (existsSync(ASSET_DIR)) {
+    for (const name of readdirSync(ASSET_DIR)) {
+      const m = name.match(/^([a-f0-9]{32})(?:$|-(?:256|1024|sq32|sq128|sq512)\.webp$)/)
+      if (!m) continue
+      const hash = m[1]!
+      if (known.has(hash) || removedHashes.has(hash)) continue
+      const p = join(ASSET_DIR, name)
+      try {
+        const st = statSync(p)
+        if (st.mtimeMs > cutoff) continue
+        bytes += st.size
+        files++
+        if (!dryRun) rmSync(p, { force: true })
+      } catch {}
+    }
+  }
+
+  return { assets: orphans.length, files, bytes }
+}
+
+/** Runs asset GC shortly after startup and once a day thereafter. */
+export function startAssetGc() {
+  const sweep = () => {
+    const res = gcAssets()
+    if (res.assets || res.files) {
+      console.log(`gc: removed ${res.assets} unused assets (${res.files} files, ${(res.bytes / 1e6).toFixed(1)} MB)`)
+    }
+  }
+  setTimeout(sweep, 60_000).unref()
+  setInterval(sweep, 24 * 60 * 60 * 1000).unref()
 }

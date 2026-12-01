@@ -2,7 +2,7 @@ import type { ServerWebSocket } from "bun"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { Author, ClientMessage, Peer, ServerMessage } from "../shared/types"
-import { backfillSquares, getAsset, ingest, pickTier, SQUARES, squareBatch, type Square } from "./assets"
+import { backfillSquares, gcAssets, getAsset, ingest, pickTier, SQUARES, squareBatch, startAssetGc, type Square } from "./assets"
 import { fileUrl, handleMcp } from "./mcp"
 import * as store from "./store"
 
@@ -93,6 +93,11 @@ const server = Bun.serve<Conn>({
 
       if (path === "/api/health") {
         return json({ ok: true, name: "agent-canvas", port: server.port, pid: process.pid, uptime: Math.round(process.uptime()), rssMB: Math.round(process.memoryUsage().rss / 1e6) })
+      }
+
+      if (path === "/api/gc" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as { minAgeMs?: number; dryRun?: boolean }
+        return json(gcAssets({ minAgeMs: body.minAgeMs, dryRun: body.dryRun }))
       }
 
       const uploadMatch = path.match(/^\/api\/files\/([^/]+)\/images$/)
@@ -197,5 +202,6 @@ const server = Bun.serve<Conn>({
 })
 
 void backfillSquares()
+startAssetGc()
 
 console.log(`agent-canvas server on http://localhost:${server.port}  (MCP: http://localhost:${server.port}/mcp)`)

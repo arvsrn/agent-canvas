@@ -414,6 +414,19 @@ switch (command) {
   case "tools":
     await listTools()
     break
+  case "gc": {
+    if (!(await health())) fail("agent-canvas isn't running. Start it with: agent-canvas start")
+    const dryRun = rest.includes("--dry-run")
+    const res = await fetch(`${URL_BASE}/api/gc`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ minAgeMs: 0, dryRun }),
+    })
+    const out = (await res.json()) as { assets: number; files: number; bytes: number }
+    const mb = (out.bytes / 1e6).toFixed(2)
+    say(`${dryRun ? "Would remove" : "Removed"} ${out.assets} unused asset${out.assets === 1 ? "" : "s"} (${out.files} file${out.files === 1 ? "" : "s"}, ${mb} MB).`)
+    break
+  }
   default:
     say(`agent-canvas: a shared canvas where agents put images and people comment on them
 
@@ -423,6 +436,7 @@ switch (command) {
   logs [-f]           show the server log
   url                 print the server address (${URL_BASE})
   update              rebuild after pulling changes, then restart
+  gc [--dry-run]      remove unused image files no longer referenced by any canvas
   uninstall           remove the background service (keeps your canvases)
   tools               list the MCP tools
   call <tool> [json]  use an MCP tool from the shell, e.g. agent-canvas call list_files
