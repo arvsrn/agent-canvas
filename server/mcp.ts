@@ -42,7 +42,6 @@ const fileArg = z.string().describe("File id")
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
 type Result = { content: Content[]; isError?: boolean; structuredContent?: Record<string, unknown> }
 
-const text = (t: string): Result => ({ content: [{ type: "text", text: t }] })
 /** Prose for models reading the result, plus the same facts as JSON for agents scripting the calls. */
 const NEXT_VIEW = "Next: call view to check the layout before sharing the link."
 const both = (t: string, data: Record<string, unknown>): Result => ({ content: [{ type: "text", text: t }], structuredContent: { summary: t, ...data } })
@@ -365,19 +364,37 @@ function createServer() {
     { file: fileArg },
     ({ file }) => {
       store.archiveFile(file, true)
-      return text(`Archived ${file}. unarchive_file brings it back.`)
+      return both(`Archived ${file}. unarchive_file brings it back.`, { file, archived: true })
     },
+    false,
+    { file: z.string(), archived: z.boolean() },
   )
 
-  tool("unarchive_file", "Bring an archived file back into list_files, search and the switcher.", { file: fileArg }, ({ file }) => {
-    store.archiveFile(file, false)
-    return text(`Unarchived ${file}. ${fileUrl(file)}`)
-  })
+  tool(
+    "unarchive_file",
+    "Bring an archived file back into list_files, search and the switcher.",
+    { file: fileArg },
+    ({ file }) => {
+      store.archiveFile(file, false)
+      const url = fileUrl(file)
+      return both(`Unarchived ${file}. ${url}`, { file, archived: false, url })
+    },
+    false,
+    { file: z.string(), archived: z.boolean(), url: z.string() },
+  )
 
-  tool("rename_file", "Rename a file.", { file: fileArg, name: z.string().min(1) }, ({ file, name }) => {
-    store.renameFile(file, name)
-    return text(`Renamed ${file} to "${name}".`)
-  })
+  tool(
+    "rename_file",
+    "Rename a file.",
+    { file: fileArg, name: z.string().min(1) },
+    ({ file, name }) => {
+      store.renameFile(file, name)
+      const url = fileUrl(file)
+      return both(`Renamed ${file} to "${name}".`, { file, name, url })
+    },
+    false,
+    { file: z.string(), name: z.string(), url: z.string() },
+  )
 
   tool(
     "overview",
@@ -446,10 +463,22 @@ function createServer() {
       const mime = getAsset(image.asset)?.mime ?? "image"
       // The server's own path only means something to agents on the same machine.
       const local = LOCAL ? `\n  Local path (no extension): ${assetPath(image.asset, "full")}` : ""
-      const original = `\nOriginal (${mime}, ${image.width}×${image.height}): ${PUBLIC_URL}/assets/${image.asset}${local}`
-      return { content: [png(out.png), { type: "text", text: describeImage(image) + original + legend }] }
+      const originalUrl = `${PUBLIC_URL}/assets/${image.asset}`
+      const localPath = LOCAL ? assetPath(image.asset, "full") : null
+      const original = `\nOriginal (${mime}, ${image.width}×${image.height}): ${originalUrl}${local}`
+      const summary = describeImage(image) + original + legend
+      return {
+        content: [png(out.png), { type: "text", text: summary }],
+        structuredContent: { summary, image: imageData(file, image), originalUrl, localPath, comments: out.legend },
+      }
     },
     true,
+    {
+      image: imageOut,
+      originalUrl: z.string(),
+      localPath: z.string().nullable(),
+      comments: z.array(z.string()),
+    },
   )
 
   tool(
@@ -580,8 +609,10 @@ function createServer() {
       const lines = updated.map((i) => describeImage(i)).join("\n")
       const warn = warnings.map((w) => `\n${w}`).join("")
       const next = replacedImages.length ? `\n${NEXT_VIEW}` : ""
-      return text(`${lines}${warn}${next}`)
+      return both(`${lines}${warn}${next}`, { updated: updated.map((i) => imageData(file, i)), warnings })
     },
+    false,
+    { updated: z.array(imageOut), warnings: warningsOut },
   )
 
   tool(
@@ -627,8 +658,10 @@ function createServer() {
     { file: fileArg, ids: z.array(z.string()).min(1) },
     ({ file, ids }) => {
       store.removeImages(file, ids)
-      return text(`Removed ${ids.join(", ")}.`)
+      return both(`Removed ${ids.join(", ")}.`, { removed: ids })
     },
+    false,
+    { removed: z.array(z.string()) },
   )
 
   const sectionInputSchema = {
@@ -701,9 +734,16 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
     "Delete a section. Its images are deleted too unless keepImages is true (then they stay loose where they were).",
     { file: fileArg, id: z.string(), keepImages: z.boolean().optional() },
     ({ file, id, keepImages }) => {
-      const out = store.removeSection(file, id, keepImages ?? false)
-      return text(`Removed ${id} (${out.images} images ${keepImages ? "kept loose" : "deleted"}).`)
+      const keptLoose = keepImages ?? false
+      const out = store.removeSection(file, id, keptLoose)
+      return both(`Removed ${id} (${out.images} images ${keptLoose ? "kept loose" : "deleted"}).`, {
+        id,
+        images: out.images,
+        keptLoose,
+      })
     },
+    false,
+    { id: z.string(), images: z.number(), keptLoose: z.boolean() },
   )
 
   tool(
@@ -794,10 +834,15 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
       store.requireFile(file)
       const images = new Map(store.listImages(file).map((i) => [i.id, i]))
       const content: Content[] = []
+      const lines: string[] = []
+      const shown: { id: string; found: boolean; image: string | null }[] = []
       for (const id of ids) {
         const comment = store.getComment(file, id)
         if (!comment) {
-          content.push({ type: "text", text: `[${id}] not found` })
+          const msg = `[${id}] not found`
+          content.push({ type: "text", text: msg })
+          lines.push(msg)
+          shown.push({ id, found: false, image: null })
           continue
         }
         const image = comment.anchor.image ? images.get(comment.anchor.image) : null
@@ -812,11 +857,15 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
           const out = await renderView(file, { rect }, { width: 1000 })
           content.push(png(out.png))
         }
-        content.push({ type: "text", text: describeComment(comment, images, file) })
+        const desc = describeComment(comment, images, file)
+        content.push({ type: "text", text: desc })
+        lines.push(desc)
+        shown.push({ id, found: true, image: comment.anchor.image })
       }
-      return { content }
+      return { content, structuredContent: { summary: lines.join("\n\n"), comments: shown } }
     },
     true,
+    { comments: z.array(z.object({ id: z.string(), found: z.boolean(), image: z.string().nullable() })) },
   )
 
   tool(
@@ -825,8 +874,10 @@ Updating: pass the id and only the fields to change; the rest stay as they are. 
     { file: fileArg, ids: z.array(z.string()).min(1), status: z.enum(["open", "read", "addressed"]) },
     ({ file, ids, status }) => {
       store.setCommentStatus(file, ids, status)
-      return text(`Marked ${ids.length} as ${status}.`)
+      return both(`Marked ${ids.length} as ${status}.`, { ids, status })
     },
+    false,
+    { ids: z.array(z.string()), status: z.enum(["open", "read", "addressed"]) },
   )
 
   return server

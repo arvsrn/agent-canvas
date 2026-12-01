@@ -62,7 +62,7 @@ describe("structured results", () => {
     expect(moved.text).toContain(moved.data!.warnings[0])
   })
 
-  test("every tool with an output schema returns a summary", async () => {
+  test("every tool has an output schema with a summary", async () => {
     const res = await handleMcp(
       new Request("http://localhost/mcp", {
         method: "POST",
@@ -71,9 +71,11 @@ describe("structured results", () => {
       }),
     )
     const tools = ((await res.json()) as any).result.tools as { name: string; outputSchema?: { properties: Record<string, unknown> } }[]
-    const structured = tools.filter((t) => t.outputSchema)
-    expect(structured.length).toBeGreaterThan(5)
-    for (const t of structured) expect(Object.keys(t.outputSchema!.properties)).toContain("summary")
+    expect(tools.length).toBeGreaterThan(10)
+    for (const t of tools) {
+      expect(t.outputSchema).toBeDefined()
+      expect(Object.keys(t.outputSchema!.properties)).toContain("summary")
+    }
   })
 })
 
