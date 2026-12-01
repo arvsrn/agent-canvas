@@ -1,4 +1,5 @@
-import { LABEL_SPACE, type Rect } from "../../../shared/layout"
+import { anchorRect, LABEL_SPACE, type Rect } from "../../../shared/layout"
+import type { Comment } from "../../../shared/types"
 import { doc } from "../lib/doc.svelte"
 import {
   type Camera,
@@ -154,6 +155,26 @@ export function focus(id: string, kind?: "image" | "section") {
     return true
   }
   return false
+}
+
+/** Smoothly pan (and gently zoom if far out) to bring a comment into view. */
+export function focusComment(comment: Comment, rightInset = 0) {
+  if (!view.width || !view.height) return false
+  const rect = anchorRect(comment.anchor, doc.layout.images)
+  if (!rect) return false
+  const availW = Math.max(200, view.width - rightInset)
+  const cx = rect.x + rect.w / 2
+  const cy = rect.y + rect.h / 2
+  let scale = view.camera.scale
+  if (rect.w > 0 && rect.h > 0) {
+    const pad = 120
+    const fitScale = Math.min((availW - pad * 2) / rect.w, (view.height - pad * 2) / rect.h)
+    scale = Math.max(minZoom(), Math.min(2, fitScale))
+  } else if (scale < 0.5) {
+    scale = 1
+  }
+  easeTo({ x: availW / 2 - cx * scale, y: view.height / 2 - cy * scale, scale }, "coupled")
+  return true
 }
 
 export function screenToWorld(sx: number, sy: number) {

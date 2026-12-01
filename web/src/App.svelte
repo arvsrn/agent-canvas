@@ -1,6 +1,7 @@
 <script lang="ts">
   import Canvas from "./canvas/Canvas.svelte"
   import { fitAll, focus, restore, view } from "./canvas/view.svelte"
+  import CommentSidebar from "./comments/CommentSidebar.svelte"
   import { doc } from "./lib/doc.svelte"
   import { me } from "./lib/identity.svelte"
   import { theme } from "./lib/prefs.svelte"
@@ -104,10 +105,33 @@
       <Presence />
       <ZoomMenu />
       {#if doc.file}
+        <button
+          class="comments-btn"
+          data-open={ui.commentsOpen || undefined}
+          onclick={() => (ui.commentsOpen = !ui.commentsOpen)}
+          aria-label="Toggle comments sidebar"
+          title="Comments"
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M8 2.25C4.55 2.25 2 4.65 2 7.75C2 9.1 2.52 10.33 3.38 11.27L2.5 13.75L5.22 12.78C6.06 13.09 7 13.25 8 13.25C11.45 13.25 14 10.85 14 7.75C14 4.65 11.45 2.25 8 2.25Z"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+          </svg>
+          {#if unaddressedCount > 0}
+            <span class="comments-count">{unaddressedCount}</span>
+          {/if}
+        </button>
         <button class="copy-btn" onclick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
       {/if}
     </div>
   </div>
+
+  {#if doc.status === "ready" && ui.commentsOpen}
+    <CommentSidebar />
+  {/if}
 
   {#if doc.status === "missing" || (!fileId && !shareToken && doc.status !== "connecting" && !doc.files.length)}
     <div class="empty">
@@ -221,6 +245,34 @@
   }
   .copy-btn:active {
     scale: 0.995;
+  }
+  .comments-btn {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: var(--control-height);
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--control-radius);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--font-size-ui);
+    cursor: default;
+    user-select: none;
+    outline: none;
+  }
+  .comments-btn:hover,
+  .comments-btn[data-open="true"] {
+    background: var(--surface-control);
+    color: var(--text);
+  }
+  .comments-count {
+    font-size: var(--font-size-label);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
   .empty {
     position: absolute;

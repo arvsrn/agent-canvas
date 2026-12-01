@@ -8,6 +8,7 @@ export const ui = $state({
   band: null as { x: number; y: number; w: number; h: number } | null,
   /** World point where a touch long-press has activated area-comment mode. */
   areaReady: null as { x: number; y: number } | null,
+  commentsOpen: false,
   panning: false,
   space: false,
 })
