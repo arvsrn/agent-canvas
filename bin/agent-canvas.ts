@@ -408,6 +408,46 @@ async function watch(file: string | undefined, asJson: boolean) {
   }
 }
 
+function detectShareOrigin(): string | null {
+  const configured = process.env.AGENT_CANVAS_SHARE_URL?.replace(/\/+$/, "")
+  if (configured) return configured
+  try {
+    const r = run("tailscale", ["status", "--json"], { quiet: true })
+    if (r.status === 0 && r.stdout) {
+      const status = JSON.parse(r.stdout) as { Self?: { DNSName?: string } }
+      const dns = status.Self?.DNSName?.replace(/\.$/, "")
+      if (dns) return `https://${dns}`
+    }
+  } catch {}
+  return null
+}
+
+async function share(file: string | undefined, opts: { revoke: boolean; rotate: boolean }) {
+  if (!file) return fail("Usage: agent-canvas share <file> [--rotate | --revoke]")
+  if (!(await health())) return fail("agent-canvas isn't running. Start it with: agent-canvas start")
+  const endpoint = `${URL_BASE}/api/files/${encodeURIComponent(file)}/share`
+  if (opts.revoke) {
+    const res = await fetch(endpoint, { method: "DELETE" })
+    if (!res.ok) return fail(`Could not revoke share link for "${file}": ${await res.text()}`)
+    say(`Revoked share link for ${file}.`)
+    return
+  }
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ rotate: opts.rotate }),
+  })
+  if (!res.ok) return fail(`Could not share "${file}": ${await res.text()}`)
+  const data = (await res.json()) as { token: string; path: string }
+  const origin = detectShareOrigin()
+  if (origin) {
+    say(`${origin}${data.path}`)
+  } else {
+    say(`${URL_BASE}${data.path}`)
+    say("Tip: expose port " + PORT + " with Tailscale Funnel (tailscale funnel --bg " + PORT + ") or cloudflared, and set AGENT_CANVAS_SHARE_URL.")
+  }
+}
+
 // ---------- main ----------
 
 const [command = "help", ...rest] = process.argv.slice(2)
@@ -460,6 +500,9 @@ switch (command) {
   case "watch":
     await watch(rest.find((a) => !a.startsWith("-")), rest.includes("--json"))
     break
+  case "share":
+    await share(rest.find((a) => !a.startsWith("-")), { revoke: rest.includes("--revoke"), rotate: rest.includes("--rotate") })
+    break
   case "gc": {
     if (!(await health())) fail("agent-canvas isn't running. Start it with: agent-canvas start")
     const dryRun = rest.includes("--dry-run")
@@ -487,6 +530,7 @@ switch (command) {
   tools               list the MCP tools
   call <tool> [json]  use an MCP tool from the shell, e.g. agent-canvas call list_files
   watch <file>        wait until the person clicks "Done reviewing" on a file, then print comments
+  share <file>        create (or --rotate / --revoke) a share link for one file
 
 Data: ${DATA}   Port: ${PORT} (AGENT_CANVAS_PORT)   Home: ${HOME} (AGENT_CANVAS_HOME)`)
 }

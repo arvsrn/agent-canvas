@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { Author, ClientMessage, Peer, ServerMessage } from "../shared/types"
+import { isLocalRequest } from "./access"
 import { backfillSquares, gcAssets, getAsset, ingest, pickTier, SQUARES, squareBatch, startAssetGc, type Square } from "./assets"
 import { fileUrl, handleMcp } from "./mcp"
 import * as store from "./store"
@@ -9,14 +10,15 @@ import * as store from "./store"
 const PORT = Number(process.env.PORT ?? 4400)
 const DIST = join(import.meta.dir, "..", "web", "dist")
 
-type Conn = { file: string; client: Author | null; cursor: { x: number; y: number } | null; off: (() => void)[] }
+type Conn = { file: string; shared: boolean; client: Author | null; cursor: { x: number; y: number } | null; off: (() => void)[] }
 
 const rooms = new Map<string, Set<ServerWebSocket<Conn>>>()
 type Watcher = (event: string, data: unknown) => void
 const watchers = new Map<string, Set<Watcher>>()
 
 function broadcastWatchers(file: string) {
-  broadcast(file, { t: "watchers", count: watchers.get(file)?.size ?? 0 })
+  const data = JSON.stringify({ t: "watchers", count: watchers.get(file)?.size ?? 0 })
+  for (const ws of rooms.get(file) ?? []) if (!ws.data.shared) ws.send(data)
 }
 
 function watchFile(req: Request, file: string) {
@@ -144,35 +146,76 @@ const server = Bun.serve<Conn>({
   async fetch(req, server) {
     const url = new URL(req.url)
     const path = url.pathname
+    const local = isLocalRequest(req)
     try {
-      if (path === "/mcp") return await handleMcp(req)
+      if (path === "/mcp") {
+        if (!local) return new Response("Not found", { status: 404 })
+        return await handleMcp(req)
+      }
 
       if (path === "/ws") {
+        const share = url.searchParams.get("share")
+        if (share) {
+          const sharedFile = store.getFileByShareToken(share)
+          if (!sharedFile) return new Response("Not found", { status: 404 })
+          if (server.upgrade(req, { data: { file: sharedFile.id, shared: true, client: null, cursor: null, off: [] } })) return
+          return new Response("Expected a websocket", { status: 400 })
+        }
+        if (!local) return new Response("Not found", { status: 404 })
         const file = url.searchParams.get("file") ?? ""
-        if (server.upgrade(req, { data: { file, client: null, cursor: null, off: [] } })) return
+        if (server.upgrade(req, { data: { file, shared: false, client: null, cursor: null, off: [] } })) return
         return new Response("Expected a websocket", { status: 400 })
       }
 
-      if (path === "/api/files" && req.method === "GET") return json(store.listFiles())
+      if (path.startsWith("/api/")) {
+        if (!local) return new Response("Not found", { status: 404 })
 
-      if (path === "/api/health") {
-        return json({ ok: true, name: "agent-canvas", port: server.port, pid: process.pid, uptime: Math.round(process.uptime()), rssMB: Math.round(process.memoryUsage().rss / 1e6) })
+        if (path === "/api/files" && req.method === "GET") return json(store.listFiles())
+
+        if (path === "/api/health") {
+          return json({ ok: true, name: "agent-canvas", port: server.port, pid: process.pid, uptime: Math.round(process.uptime()), rssMB: Math.round(process.memoryUsage().rss / 1e6) })
+        }
+
+        if (path === "/api/gc" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as { minAgeMs?: number; dryRun?: boolean }
+          return json(gcAssets({ minAgeMs: body.minAgeMs, dryRun: body.dryRun }))
+        }
+
+        const uploadMatch = path.match(/^\/api\/files\/([^/]+)\/images$/)
+        if (uploadMatch && req.method === "POST") return await upload(req, decodeURIComponent(uploadMatch[1]!))
+
+        const watchMatch = path.match(/^\/api\/files\/([^/]+)\/watch$/)
+        if (watchMatch && req.method === "GET") return watchFile(req, decodeURIComponent(watchMatch[1]!))
+
+        const shareMatch = path.match(/^\/api\/files\/([^/]+)\/share$/)
+        if (shareMatch) {
+          const id = decodeURIComponent(shareMatch[1]!)
+          if (req.method === "GET") {
+            const token = store.getShareToken(id)
+            return json({ token, path: token ? `/s/${token}` : null })
+          }
+          if (req.method === "POST") {
+            const body = (await req.json().catch(() => ({}))) as { rotate?: boolean }
+            const token = store.shareFile(id, { rotate: !!body.rotate })
+            return json({ token, path: `/s/${token}` })
+          }
+          if (req.method === "DELETE") {
+            store.unshareFile(id)
+            return json({ ok: true })
+          }
+        }
+        return new Response("Not found", { status: 404 })
       }
-
-      if (path === "/api/gc" && req.method === "POST") {
-        const body = (await req.json().catch(() => ({}))) as { minAgeMs?: number; dryRun?: boolean }
-        return json(gcAssets({ minAgeMs: body.minAgeMs, dryRun: body.dryRun }))
-      }
-
-      const uploadMatch = path.match(/^\/api\/files\/([^/]+)\/images$/)
-      if (uploadMatch && req.method === "POST") return await upload(req, decodeURIComponent(uploadMatch[1]!))
-
-      const watchMatch = path.match(/^\/api\/files\/([^/]+)\/watch$/)
-      if (watchMatch && req.method === "GET") return watchFile(req, decodeURIComponent(watchMatch[1]!))
 
       const assetMatch = path.match(/^\/assets\/([a-f0-9]{32})$/)
       if (assetMatch) {
-        const asset = getAsset(assetMatch[1]!)
+        const hash = assetMatch[1]!
+        if (!local) {
+          const token = url.searchParams.get("share") ?? ""
+          const sharedFile = store.getFileByShareToken(token)
+          if (!sharedFile || !store.fileHasAsset(sharedFile.id, hash)) return new Response("Not found", { status: 404 })
+        }
+        const asset = getAsset(hash)
         if (!asset) return new Response("Not found", { status: 404 })
         const want = Number(url.searchParams.get("w") ?? Infinity)
         const pick = pickTier(asset, Number.isFinite(want) ? want : Infinity)
@@ -184,8 +227,14 @@ const server = Bun.serve<Conn>({
       const squareMatch = path.match(/^\/thumbs\/(\d+)$/)
       if (squareMatch) {
         const size = Number(squareMatch[1]) as Square
-        const hashes = (url.searchParams.get("h") ?? "").split(",").filter(Boolean).slice(0, 256)
+        let hashes = (url.searchParams.get("h") ?? "").split(",").filter(Boolean).slice(0, 256)
         if (!SQUARES.includes(size) || !hashes.length) return new Response("Bad request", { status: 400 })
+        if (!local) {
+          const token = url.searchParams.get("share") ?? ""
+          const sharedFile = store.getFileByShareToken(token)
+          if (!sharedFile) return new Response("Not found", { status: 404 })
+          hashes = hashes.map((h) => (store.fileHasAsset(sharedFile.id, h) ? h : ""))
+        }
         return new Response(await squareBatch(hashes, size), {
           headers: { "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" },
         })
@@ -196,6 +245,10 @@ const server = Bun.serve<Conn>({
         if (path !== "/" && candidate.startsWith(DIST) && existsSync(candidate) && !candidate.endsWith("/")) {
           const file = Bun.file(candidate)
           if (await file.exists()) return new Response(file)
+        }
+        if (!local) {
+          const sharePage = path.match(/^\/s\/([A-Za-z0-9_-]{16,64})$/)
+          if (!sharePage || !store.getFileByShareToken(sharePage[1]!)) return new Response("Not found", { status: 404 })
         }
         return new Response(Bun.file(join(DIST, "index.html")))
       }
@@ -209,16 +262,18 @@ const server = Bun.serve<Conn>({
   websocket: {
     perMessageDeflate: true,
     open(ws) {
-      const { file } = ws.data
+      const { file, shared } = ws.data
       const room = rooms.get(file) ?? new Set()
       room.add(ws)
       rooms.set(file, room)
       ws.data.off.push(store.subscribe(file, (message) => send(ws, message)))
-      ws.data.off.push(store.subscribeGlobal((message) => send(ws, message)))
-      send(ws, { t: "files", files: store.listFiles() })
+      if (!shared) {
+        ws.data.off.push(store.subscribeGlobal((message) => send(ws, message)))
+        send(ws, { t: "files", files: store.listFiles() })
+      }
       const doc = store.getDoc(file)
       send(ws, doc ? { t: "snapshot", doc } : { t: "missing" })
-      send(ws, { t: "watchers", count: watchers.get(file)?.size ?? 0 })
+      if (!shared) send(ws, { t: "watchers", count: watchers.get(file)?.size ?? 0 })
     },
     message(ws, raw) {
       let message: ClientMessage
@@ -255,7 +310,7 @@ const server = Bun.serve<Conn>({
             store.deleteComment(file, message.id)
             break
           case "review.done":
-            notifyReviewDone(file, ws.data.client)
+            if (!ws.data.shared) notifyReviewDone(file, ws.data.client)
             break
         }
       } catch (error) {

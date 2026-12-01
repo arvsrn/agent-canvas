@@ -90,4 +90,6 @@ const columns = (table: string) => (db.query(`pragma table_info(${table})`).all(
 if (columns("sections").includes("cell_width")) db.exec("alter table sections drop column cell_width")
 if (!columns("assets").includes("scale")) db.exec("alter table assets add column scale real not null default 1")
 if (!columns("files").includes("archived_at")) db.exec("alter table files add column archived_at integer")
+if (!columns("files").includes("share_token")) db.exec("alter table files add column share_token text")
 if (!columns("images").includes("display_width")) db.exec("alter table images add column display_width real")
+db.exec("create unique index if not exists idx_files_share_token on files(share_token) where share_token is not null")

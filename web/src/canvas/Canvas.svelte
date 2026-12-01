@@ -239,7 +239,8 @@
 
   let lastFile: string | null = null
   $effect(() => {
-    const file = doc.fileId
+    const file = doc.fileId ?? doc.shareToken
+    if (renderer) renderer.shareToken = doc.shareToken
     if (lastFile && file !== lastFile) {
       renderer?.reset()
       unlockContext()
@@ -769,6 +770,7 @@
       if (typeof r === "string") error = r
       else {
         renderer = r
+        r.shareToken = doc.shareToken
         r.onChange = () => request(true, false, false)
         request(true, true, true)
       }
@@ -822,7 +824,7 @@
   {#each proxies as item (`${item.id}:${item.asset}`)}
     <img
       class="proxy-image"
-      src="/assets/{item.asset}"
+      src={doc.shareToken ? `/assets/${item.asset}?share=${encodeURIComponent(doc.shareToken)}` : `/assets/${item.asset}`}
       alt={item.title}
       data-image-id={item.id}
       data-asset={item.asset}

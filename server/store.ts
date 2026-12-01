@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { ID_PATTERN, randomId, uniqueId } from "../shared/ids"
 import { imageSize, layout, PLACE_GAP, SECTION_DEFAULTS } from "../shared/layout"
 import type {
@@ -149,6 +150,36 @@ export function deleteFile(id: string) {
   requireFile(id)
   db.query("delete from files where id = ?").run(id)
   emitFiles()
+}
+
+export function getShareToken(id: string): string | null {
+  requireFile(id)
+  const row = db.query("select share_token from files where id = ?").get(id) as Row | null
+  return (row?.share_token as string | null) ?? null
+}
+
+/** Creates (or rotates) a secret share token for one file. */
+export function shareFile(id: string, opts: { rotate?: boolean } = {}): string {
+  const existing = getShareToken(id)
+  if (existing && !opts.rotate) return existing
+  const token = randomBytes(18).toString("base64url")
+  db.query("update files set share_token = ? where id = ?").run(token, id)
+  return token
+}
+
+export function unshareFile(id: string) {
+  requireFile(id)
+  db.query("update files set share_token = null where id = ?").run(id)
+}
+
+export function getFileByShareToken(token: string): FileMeta | null {
+  if (!token || token.length < 16) return null
+  const row = db.query("select * from files where share_token = ?").get(token) as Row | null
+  return row ? toFile(row) : null
+}
+
+export function fileHasAsset(file: string, hash: string): boolean {
+  return !!db.query("select 1 from images where file = ? and asset = ? limit 1").get(file, hash)
 }
 
 function touch(file: string) {

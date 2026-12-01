@@ -16,6 +16,7 @@
   let reviewTimer: ReturnType<typeof setTimeout> | null = null
   const unaddressedCount = $derived(doc.comments.filter((c) => c.status !== "addressed").length)
   const fileId = $derived(path.match(/^\/f\/([^/]+)/)?.[1] ? decodeURIComponent(path.match(/^\/f\/([^/]+)/)![1]!) : null)
+  const shareToken = $derived(path.match(/^\/s\/([^/]+)/)?.[1] ? decodeURIComponent(path.match(/^\/s\/([^/]+)/)![1]!) : null)
 
   export function navigate(to: string) {
     history.pushState(null, "", to)
@@ -47,12 +48,12 @@
   $effect(() => {
     ui.draft = null
     ui.open = null
-    doc.open(fileId)
+    doc.open(fileId, shareToken)
   })
 
   // At "/", go to the most recently changed file once the list arrives.
   $effect(() => {
-    if (!fileId && doc.files.length) navigate(`/f/${encodeURIComponent(doc.files[0]!.id)}`)
+    if (!fileId && !shareToken && doc.files.length) navigate(`/f/${encodeURIComponent(doc.files[0]!.id)}`)
   })
 
   // Place the camera once per loaded file: ?image= or ?section= (or the older ?focus=), the saved camera, or fit everything.
@@ -92,7 +93,11 @@
   <Canvas />
 
   <div class="top left">
-    <FileSwitcher />
+    {#if shareToken}
+      <div class="top-card shared-title">{doc.file?.name ?? "agent-canvas"}</div>
+    {:else}
+      <FileSwitcher />
+    {/if}
   </div>
   <div class="top right">
     <div class="top-card">
@@ -104,9 +109,12 @@
     </div>
   </div>
 
-  {#if doc.status === "missing" || (!fileId && doc.status !== "connecting" && !doc.files.length)}
+  {#if doc.status === "missing" || (!fileId && !shareToken && doc.status !== "connecting" && !doc.files.length)}
     <div class="empty">
-      {#if !doc.files.length}
+      {#if shareToken}
+        <h1>This share link isn't active</h1>
+        <p>The canvas may have been unshared or removed.</p>
+      {:else if !doc.files.length}
         <h1>No canvases yet</h1>
         <p>Ask an agent to make one. Add the MCP server at <code>{location.origin}/mcp</code>.</p>
       {:else}
@@ -281,6 +289,13 @@
   }
   .watch-label {
     color: var(--text-2);
+    white-space: nowrap;
+  }
+  .shared-title {
+    padding: 0 12px;
+    font-size: var(--font-size-ui);
+    font-weight: 500;
+    color: var(--text-strong);
     white-space: nowrap;
   }
 </style>

@@ -7,6 +7,7 @@ type Status = "connecting" | "ready" | "missing" | "offline"
 
 class DocState {
   fileId = $state<string | null>(null)
+  shareToken = $state<string | null>(null)
   file = $state<FileMeta | null>(null)
   files = $state<FileMeta[]>([])
   status = $state<Status>("connecting")
@@ -51,9 +52,10 @@ class DocState {
     return this.#layout
   }
 
-  open(fileId: string | null) {
-    if (this.fileId === fileId && this.#ws) return
+  open(fileId: string | null, shareToken: string | null = null) {
+    if (this.fileId === fileId && this.shareToken === shareToken && this.#ws) return
     this.fileId = fileId
+    this.shareToken = shareToken
     this.file = null
     this.sections.clear()
     this.images.clear()
@@ -70,7 +72,10 @@ class DocState {
     this.#ws?.close()
     if (this.#timer) clearTimeout(this.#timer)
     const proto = location.protocol === "https:" ? "wss" : "ws"
-    const ws = new WebSocket(`${proto}://${location.host}/ws?file=${encodeURIComponent(this.fileId ?? "")}`)
+    const query = this.shareToken
+      ? `share=${encodeURIComponent(this.shareToken)}`
+      : `file=${encodeURIComponent(this.fileId ?? "")}`
+    const ws = new WebSocket(`${proto}://${location.host}/ws?${query}`)
     this.#ws = ws
     ws.onopen = () => {
       this.#retry = 0

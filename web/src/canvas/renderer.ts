@@ -111,6 +111,7 @@ export class Renderer {
   #frame = 0
   stats: Stats = { visible: 0, atlas: 0, dedicated: 0, placeholders: 0, drawCalls: 0, pages: 0, textureMB: 0, loading: 0 }
   onChange: () => void = () => {}
+  shareToken: string | null = null
   lost = false
 
   static async create(canvas: HTMLCanvasElement): Promise<Renderer | string> {
@@ -529,7 +530,8 @@ export class Renderer {
     const atlas = this.#atlases[level]!
     const bit = 1 << level
     try {
-      const res = await fetch(`/thumbs/${atlas.slot}?h=${assets.map((a) => assetHashes[a]).join(",")}`)
+      const share = this.shareToken ? `&share=${encodeURIComponent(this.shareToken)}` : ""
+      const res = await fetch(`/thumbs/${atlas.slot}?h=${assets.map((a) => assetHashes[a]).join(",")}${share}`)
       if (!res.ok) throw new Error(`${res.status}`)
       const buf = await res.arrayBuffer()
       const head = new Uint32Array(buf, 0, 1 + assets.length)
@@ -595,7 +597,11 @@ export class Renderer {
     const ac = new AbortController()
     this.#dedicatedControllers.set(asset, ac)
     try {
-      const url = full ? `/assets/${assetHashes[asset]}` : `/assets/${assetHashes[asset]}?w=${tier}`
+      const params = new URLSearchParams()
+      if (!full) params.set("w", String(tier))
+      if (this.shareToken) params.set("share", this.shareToken)
+      const qs = params.toString()
+      const url = qs ? `/assets/${assetHashes[asset]}?${qs}` : `/assets/${assetHashes[asset]}`
       const res = await fetch(url, { signal: ac.signal })
       if (!res.ok) throw new Error(`${res.status}`)
       const blob = await res.blob()
