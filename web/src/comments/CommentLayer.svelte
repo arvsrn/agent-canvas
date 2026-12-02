@@ -394,13 +394,17 @@
   }
   .badge {
     position: absolute;
-    top: -3px;
-    right: -3px;
+    top: -1px;
+    right: -1px;
     width: 12px;
     height: 12px;
     border-radius: 50%;
     border: 2px solid var(--surface);
     transition: opacity 0.12s ease, transform 0.12s ease;
+  }
+  .pin.expanded .badge {
+    top: -3px;
+    right: -3px;
   }
   .badge.read {
     background: var(--status-seen);
