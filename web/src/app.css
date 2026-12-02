@@ -11,23 +11,25 @@
   /* Geometry & density */
   --control-height: 24px;
   --control-radius: 5px;
-  --floating-radius: 9px;
+  --floating-radius: 12px;
   --popover-radius: 10px;
   --font-size-ui: 12px;
   --font-size-label: 11px;
   --line-height-ui: 16px;
 
   /* Surfaces */
-  --surface-app: #f3f3f4;
-  --canvas: #f3f3f4;
+  --surface-app: #eeeeee;
+  --canvas: #eeeeee;
   --surface: #ffffff;
-  --surface-floating: linear-gradient(180deg, rgb(255 255 255 / 96%) 0%, rgb(247 247 248 / 96%) 100%);
-  --surface-menu: rgb(255 255 255 / 96%);
+  --surface-floating: #ffffff;
+  --surface-menu: #ffffff;
+  --surface-submenu: #ffffff;
   --surface-menu-hover: rgb(0 0 0 / 5%);
+  --surface-action-hover: rgb(0 0 0 / 10%);
   --surface-field: #ffffff;
   --surface-composer: #ffffff;
-  --surface-control: #f5f5f5;
-  --surface-control-hover: #ebebed;
+  --surface-control: rgb(0 0 0 / 5%);
+  --surface-control-hover: rgb(0 0 0 / 8%);
   --surface-control-raised: #fdfdfd;
   --surface-control-raised-strong: #fcfcfc;
   --surface-control-raised-hover: #f5f5f5;
@@ -40,26 +42,29 @@
   --border-control: transparent;
   --border-control-strong: rgb(0 0 0 / 8%);
   --border-control-hover: rgb(0 0 0 / 10%);
-  --border-floating: rgb(0 0 0 / 8%);
-  --border-menu: rgb(0 0 0 / 16%);
-  --border-composer: rgb(0 0 0 / 10%);
+  --border-floating: rgb(0 0 0 / 12%);
+  --border-menu: rgb(0 0 0 / 12%);
+  --border-composer: rgb(0 0 0 / 12%);
   --border-strong: var(--border-control-strong);
 
-  /* Text */
+  /* Text & icons */
   --text: #000000;
-  --text-strong: rgb(0 0 0 / 88%);
-  --text-2: rgb(0 0 0 / 68%);
-  --text-3: rgb(0 0 0 / 48%);
+  --text-strong: #000000;
+  --text-2: rgb(0 0 0 / 50%);
+  --text-3: rgb(0 0 0 / 50%);
   --text-faint: rgb(0 0 0 / 32%);
   --text-placeholder: rgb(0 0 0 / 38%);
   --text-on-accent: #ffffff;
+  --icon-check: rgb(0 0 0 / 90%);
 
   /* Accent & semantic */
-  --accent: #3876d0;
-  --accent-focus: #6299e8;
-  --accent-indicator: #0d99ff;
-  --accent-wash: rgb(13 153 255 / 14%);
-  --success: #46a758;
+  --accent: #258fed;
+  --accent-focus: #258fed;
+  --accent-indicator: #258fed;
+  --accent-wash: rgb(37 143 237 / 14%);
+  --status-seen: #0d74ce;
+  --status-addressed: #2a7e3b;
+  --success: #2a7e3b;
   --danger: #ce4a2f;
 
   /* Fills (legacy aliases) */
@@ -68,10 +73,22 @@
 
   /* Elevation */
   --shadow-raised: 0 0 0 1px rgb(0 0 0 / 10%), 0 2px 6px rgb(0 0 0 / 5%);
-  --shadow-floating: 0 1px 0 rgb(0 0 0 / 6%), 0 8px 28px rgb(0 0 0 / 12%);
-  --shadow-menu: 0 8px 28px rgb(0 0 0 / 10%);
-  --pin-shadow: 0 1px 3px rgb(0 0 0 / 16%), 0 0 0 0.5px rgb(0 0 0 / 12%);
-  --popover-shadow: var(--shadow-floating);
+  --shadow-elevated:
+    0 0 0 0.5px rgb(0 0 0 / 12%),
+    0 8px 16px 0 rgb(0 0 0 / 8%),
+    0 16px 32px 0 rgb(0 0 0 / 4%);
+  --shadow-floating: var(--shadow-elevated);
+  --shadow-menu: var(--shadow-elevated);
+  --pin-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 12%),
+    0 -0.5px 0 0 rgb(255 255 255 / 6%),
+    0 8px 16px 0 rgb(0 0 0 / 8%),
+    0 16px 32px 0 rgb(0 0 0 / 30%);
+  --pin-shadow-active:
+    0 0 0 2px rgb(37 143 237),
+    0 8px 16px 0 rgb(0 0 0 / 8%),
+    0 16px 32px 0 rgb(0 0 0 / 30%);
+  --popover-shadow: var(--shadow-elevated);
 
   --canvas-cursor: url("/cursors/default.png") 3 3, auto;
 }
@@ -81,54 +98,68 @@
 
   /* Surfaces */
   --surface-app: #1a1a1a;
-  --canvas: #222222;
-  --surface: #292929;
-  --surface-floating: linear-gradient(180deg, rgb(53 53 53 / 94%) 0%, rgb(56 56 56 / 94%) 100%);
-  --surface-menu: rgb(54 54 54 / 96%);
-  --surface-menu-hover: rgb(255 255 255 / 10%);
-  --surface-field: #292929;
-  --surface-composer: #303030;
+  --canvas: #1a1a1a;
+  --surface: #2c2c2c;
+  --surface-floating: #2c2c2c;
+  --surface-menu: #2c2c2c;
+  --surface-submenu: #343434;
+  --surface-menu-hover: rgb(255 255 255 / 5%);
+  --surface-action-hover: rgb(255 255 255 / 10%);
+  --surface-field: #2c2c2c;
+  --surface-composer: #2c2c2c;
   --surface-control: rgb(255 255 255 / 5%);
-  --surface-control-hover: rgb(255 255 255 / 7.5%);
+  --surface-control-hover: rgb(255 255 255 / 8%);
   --surface-control-raised: rgb(255 255 255 / 7.5%);
   --surface-control-raised-strong: rgb(255 255 255 / 10%);
   --surface-control-raised-hover: rgb(255 255 255 / 15%);
-  --surface-send-hover: rgb(255 255 255 / 20%);
+  --surface-send-hover: rgb(255 255 255 / 10%);
 
   /* Borders & dividers */
   --border: rgb(255 255 255 / 5%);
   --border-panel: rgb(255 255 255 / 8%);
   --border-divider: rgb(255 255 255 / 5%);
   --border-control: rgb(255 255 255 / 3.75%);
-  --border-control-strong: rgb(255 255 255 / 5%);
-  --border-control-hover: rgb(255 255 255 / 7.5%);
-  --border-floating: rgb(255 255 255 / 10%);
-  --border-menu: rgb(255 255 255 / 7.5%);
-  --border-composer: rgb(255 255 255 / 5%);
+  --border-control-strong: rgb(255 255 255 / 8%);
+  --border-control-hover: rgb(255 255 255 / 12%);
+  --border-floating: rgb(255 255 255 / 16%);
+  --border-menu: rgb(255 255 255 / 16%);
+  --border-composer: rgb(255 255 255 / 16%);
   --border-strong: var(--border-control-strong);
 
-  /* Text */
+  /* Text & icons */
   --text: #ffffff;
-  --text-strong: rgb(255 255 255 / 90%);
-  --text-2: rgb(255 255 255 / 75%);
+  --text-strong: #ffffff;
+  --text-2: rgb(255 255 255 / 70%);
   --text-3: rgb(255 255 255 / 50%);
   --text-faint: rgb(255 255 255 / 25%);
-  --text-placeholder: rgb(255 255 255 / 40%);
+  --text-placeholder: rgb(255 255 255 / 45%);
   --text-on-accent: #ffffff;
+  --icon-check: rgb(255 255 255 / 90%);
 
   /* Accent & semantic */
-  --accent: #3876d0;
-  --accent-focus: #2a68c1;
-  --accent-indicator: #0d99ff;
-  --accent-wash: rgb(13 153 255 / 18%);
-  --success: #52c96d;
+  --accent: #2775ba;
+  --accent-focus: #2775ba;
+  --accent-indicator: #2775ba;
+  --accent-wash: rgb(39 117 186 / 18%);
+  --status-seen: #70b8ff;
+  --status-addressed: #71d083;
+  --success: #71d083;
 
   /* Elevation */
   --shadow-raised: 0 0 0 1px rgb(0 0 0 / 5%), 0 2px 6px rgb(0 0 0 / 7.5%);
-  --shadow-floating: 0 0 0 1px rgb(34 34 34 / 10%), 0 6px 32px rgb(34 34 34 / 50%), 0 2px 12px rgb(34 34 34 / 75%);
-  --shadow-menu: 0 2px 12px rgb(0 0 0 / 10%);
-  --pin-shadow: 0 1px 3px rgb(0 0 0 / 50%), 0 0 0 0.5px rgb(255 255 255 / 10%);
-  --popover-shadow: var(--shadow-floating);
+  --shadow-elevated:
+    0 0 0 0.5px rgb(255 255 255 / 16%),
+    0 -0.5px 0 0 rgb(255 255 255 / 6%),
+    0 8px 16px 0 rgb(0 0 0 / 30%),
+    0 16px 32px 0 rgb(0 0 0 / 30%);
+  --shadow-floating: var(--shadow-elevated);
+  --shadow-menu: var(--shadow-elevated);
+  --pin-shadow: var(--shadow-elevated);
+  --pin-shadow-active:
+    0 0 0 2px rgb(39 117 186),
+    0 8px 16px 0 rgb(0 0 0 / 30%),
+    0 16px 32px 0 rgb(0 0 0 / 30%);
+  --popover-shadow: var(--shadow-elevated);
 }
 
 *,

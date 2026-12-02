@@ -3,6 +3,7 @@ import type { Scene } from "./scene"
 
 export type LabelPalette = {
   chip: string
+  chipStroke?: string
   chipText: string
   title: string
   titleActive: string
@@ -180,6 +181,11 @@ export function drawLabels(ctx: CanvasRenderingContext2D, frame: LabelFrame) {
     ctx.beginPath()
     ctx.roundRect(x, y, w, CHIP_H, 6)
     ctx.fill()
+    if (palette.chipStroke) {
+      ctx.strokeStyle = palette.chipStroke
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
     ctx.fillStyle = palette.chipText
     ctx.fillText(text, x + CHIP_PAD, y + CHIP_H / 2 + 0.5)
   }

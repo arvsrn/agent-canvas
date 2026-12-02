@@ -22,8 +22,8 @@
     const lay = doc.layout
     const out: Item[] = []
     for (const comment of doc.comments) {
-      if (ui.draft?.editingId === comment.id) continue
-      if (!prefs.showAddressed && comment.status === "addressed" && ui.open !== comment.id) continue
+      const focused = ui.open === comment.id || ui.draft?.editingId === comment.id
+      if (!prefs.showAddressed && comment.status === "addressed" && !focused) continue
       const rect = anchorRect(comment.anchor, lay.images)
       if (!rect) continue
       const area = rect.w > 0 && rect.h > 0
@@ -42,7 +42,7 @@
     const cells = new Map<string, Cluster[]>()
     const key = (cx: number, cy: number) => `${cx},${cy}`
     for (const item of items) {
-      if (item.comment.id === ui.open) {
+      if (item.comment.id === ui.open || item.comment.id === ui.draft?.editingId) {
         clusters.push({ items: [item], x: item.x, y: item.y })
         continue
       }
@@ -83,7 +83,7 @@
     return groups.filter((cluster) => {
       if (cluster.x >= x0 && cluster.x <= x1 && cluster.y >= y0 && cluster.y <= y1) return true
       const item = cluster.items[0]!
-      if (cluster.items.length > 1 || !item.area) return item.comment.id === ui.open
+      if (cluster.items.length > 1 || !item.area) return item.comment.id === ui.open || item.comment.id === ui.draft?.editingId
       const r = item.rect
       return r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0
     })
@@ -141,7 +141,9 @@
     {#if cluster.items.length === 1}
       {@const item = cluster.items[0]!}
       {@const c = item.comment}
-      {@const active = ui.open === c.id || hovered === c.id}
+      {@const editing = ui.draft?.editingId === c.id}
+      {@const selected = ui.open === c.id || editing}
+      {@const active = selected || hovered === c.id}
       {#if item.area}
         <div
           class="area world"
@@ -151,11 +153,11 @@
           style:--color={palette(c.author.id).solid}
         ></div>
       {/if}
-      {@const expanded = hovered === c.id && ui.open !== c.id}
+      {@const expanded = hovered === c.id && !selected}
       <div class="world" class:raised={active} style={at(item.x, item.y)}>
         <button
           class="pin"
-          class:active={ui.open === c.id}
+          class:active={selected}
           class:expanded
           class:addressed={c.status === "addressed"}
           onpointerdown={stop}
@@ -180,11 +182,9 @@
             </span>
           </span>
           {#if c.status === "read"}
-            <span class="badge read" title="Seen by an agent"></span>
+            <span class="badge read" title="Seen"></span>
           {:else if c.status === "addressed"}
-            <span class="badge done" title="Addressed by an agent">
-              <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 5.2 4.1 7.2 8 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            </span>
+            <span class="badge done" title="Addressed"></span>
           {/if}
         </button>
       </div>
@@ -211,7 +211,9 @@
   {/each}
 
   {#if openItem && openAt}
-    <Thread comment={openItem.comment} x={openAt.x} y={openAt.y} />
+    {#key openItem.comment.id}
+      <Thread comment={openItem.comment} x={openAt.x} y={openAt.y} />
+    {/key}
   {/if}
 
   {#if ui.areaReady && !ui.band}
@@ -245,8 +247,13 @@
   }
   .area.world,
   .band.world {
-    width: calc(var(--ww) * var(--s) * 1px);
-    height: calc(var(--wh) * var(--s) * 1px);
+    --x0: round(nearest, calc(var(--wx) * var(--s) * 1px + var(--cx)), 1px);
+    --y0: round(nearest, calc(var(--wy) * var(--s) * 1px + var(--cy)), 1px);
+    --x1: round(nearest, calc((var(--wx) + var(--ww)) * var(--s) * 1px + var(--cx)), 1px);
+    --y1: round(nearest, calc((var(--wy) + var(--wh)) * var(--s) * 1px + var(--cy)), 1px);
+    transform: translate(var(--x0), var(--y0));
+    width: max(1px, calc(var(--x1) - var(--x0)));
+    height: max(1px, calc(var(--y1) - var(--y0)));
   }
   .pin,
   .cluster {
@@ -268,32 +275,40 @@
     transform: translate(0, -100%);
     border-radius: 16px 16px 16px 2px;
     background: var(--surface);
-    color: var(--text-strong);
+    color: var(--text);
     box-shadow: var(--pin-shadow);
     text-align: left;
     transform-origin: 0 100%;
     animation: pin-in 0.18s cubic-bezier(0.2, 0.9, 0.2, 1);
     transition:
-      grid-template-columns 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      padding 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      gap 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      border-radius 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      box-shadow 0.18s ease,
-      opacity 0.14s ease;
+      grid-template-columns 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      padding 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      gap 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      border-radius 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      box-shadow 0.1s linear,
+      opacity 0.1s linear;
   }
   .pin.active {
-    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
-    transition: none;
+    box-shadow: var(--pin-shadow-active);
+    transition:
+      grid-template-columns 0.14s cubic-bezier(0.2, 0.9, 0.2, 1),
+      padding 0.14s cubic-bezier(0.2, 0.9, 0.2, 1),
+      gap 0.14s cubic-bezier(0.2, 0.9, 0.2, 1),
+      border-radius 0.14s cubic-bezier(0.2, 0.9, 0.2, 1),
+      box-shadow 0.16s ease,
+      opacity 0.14s ease;
   }
   .pin.active .pin-reveal {
-    transition: none;
+    transition:
+      grid-template-rows 0.12s cubic-bezier(0.2, 0.9, 0.2, 1),
+      opacity 0.06s ease;
   }
   .pin.expanded {
     grid-template-columns: 24px 180px;
     gap: 8px;
     padding: 12px 16px 12px 12px;
     border-radius: 13px 13px 13px 2px;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 3px 8px rgb(0 0 0 / 10%), 0 0 0 0.5px rgb(0 0 0 / 18%);
+    box-shadow: var(--shadow-elevated);
   }
   .pin.addressed:not(.active):not(.expanded) {
     opacity: 0.55;
@@ -308,6 +323,9 @@
     width: 24px;
     height: 24px;
     flex: none;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1px var(--surface);
+    overflow: hidden;
   }
   .pin-reveal {
     min-width: 0;
@@ -316,19 +334,20 @@
     overflow: hidden;
     opacity: 0;
     transition:
-      grid-template-rows 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      opacity 0.12s ease;
+      grid-template-rows 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      opacity 0.08s linear;
   }
   .pin.expanded .pin-reveal {
     grid-template-rows: 1fr;
     opacity: 1;
     transition:
-      grid-template-rows 0.18s cubic-bezier(0.2, 0.9, 0.2, 1),
-      opacity 0.16s ease 0.04s;
+      grid-template-rows 0.1s cubic-bezier(0.25, 0.25, 0.4, 1),
+      opacity 0.09s linear;
   }
   .pin-card {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     width: 180px;
     min-height: 0;
     overflow: hidden;
@@ -344,6 +363,7 @@
     font-weight: 550;
     line-height: 16px;
     letter-spacing: 0.005em;
+    color: var(--text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -353,21 +373,22 @@
     font-weight: 450;
     line-height: 16px;
     letter-spacing: 0.005em;
-    color: var(--text-3);
+    color: var(--text-2);
     white-space: nowrap;
     flex: none;
   }
-
   .pin-body {
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 450;
-    line-height: 16px;
+    line-height: 18px;
     letter-spacing: 0.005em;
+    color: var(--text);
     display: -webkit-box;
     -webkit-line-clamp: 3;
     line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    text-overflow: ellipsis;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -375,28 +396,25 @@
     position: absolute;
     top: -3px;
     right: -3px;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     border: 2px solid var(--surface);
-    display: grid;
-    place-items: center;
-    color: white;
     transition: opacity 0.12s ease, transform 0.12s ease;
   }
   .badge.read {
-    background: var(--accent-indicator);
+    background: var(--status-seen);
   }
   .badge.done {
-    background: var(--success);
+    background: var(--status-addressed);
   }
 
   .area {
     position: absolute;
-    border: 1.5px solid var(--color);
+    border: 1px solid var(--color);
     background: color-mix(in srgb, var(--color) 4%, transparent);
     opacity: 0.5;
-    border-radius: 2px;
+    border-radius: 0;
     transition: opacity 0.12s, background 0.12s;
   }
   .area.active {
@@ -408,9 +426,9 @@
   }
   .band {
     position: absolute;
-    border: 1.5px dashed var(--accent-indicator);
-    background: color-mix(in srgb, var(--accent-indicator) 10%, transparent);
-    border-radius: 2px;
+    border: 1px solid #2e8ef3;
+    background: rgb(46 142 243 / 12%);
+    border-radius: 0;
   }
   .area-ready {
     position: absolute;
@@ -456,17 +474,21 @@
     width: 64px;
     height: 64px;
     transform: translate(-50%, -50%);
-    border-radius: 50%;
+    border-radius: 9999px;
     background: var(--surface);
     box-shadow: var(--pin-shadow);
     color: var(--text);
-    font: 600 15px var(--font);
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 450;
+    line-height: 20px;
+    letter-spacing: 0.01em;
     animation: cluster-in 0.2s cubic-bezier(0.2, 0.9, 0.2, 1);
     transition: transform 0.16s cubic-bezier(0.2, 0.9, 0.2, 1), box-shadow 0.16s ease;
   }
   .cluster:hover {
     transform: translate(-50%, -50%) scale(1.06);
-    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
+    box-shadow: var(--pin-shadow-active);
   }
   .count,
   .faces {
@@ -487,5 +509,4 @@
     opacity: 1;
     transform: scale(1);
   }
-
 </style>

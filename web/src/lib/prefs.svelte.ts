@@ -40,6 +40,6 @@ media.addEventListener("change", () => (systemDark = media.matches))
 
 export const theme = {
   get dark() {
-    return prefs.theme === "dark" || (prefs.theme === "system" && systemDark)
+    return systemDark
   },
 }

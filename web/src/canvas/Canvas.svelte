@@ -24,25 +24,26 @@
   let raf = 0
 
   const LIGHT: Palette = {
-    background: [0.953, 0.953, 0.957, 1],
+    background: [238 / 255, 238 / 255, 238 / 255, 1],
     section: [1, 1, 1, 1],
     sectionStroke: [0, 0, 0, 0.08],
     placeholder: [0.91, 0.91, 0.91, 1],
     grid: [0.5, 0.5, 0.5, 0.22],
   }
   const DARK: Palette = {
-    background: [0.133, 0.133, 0.133, 1],
-    section: [0.161, 0.161, 0.161, 1],
+    background: [26 / 255, 26 / 255, 26 / 255, 1],
+    section: [36 / 255, 36 / 255, 36 / 255, 1],
     sectionStroke: [1, 1, 1, 0.08],
     placeholder: [0.22, 0.22, 0.22, 1],
     grid: [0.5, 0.5, 0.5, 0.22],
   }
   const LIGHT_LABELS: LabelPalette = {
-    chip: "#ebebed",
-    chipText: "#1e1e1e",
-    title: "#7a7a7a",
-    titleActive: "#2e8ef3",
-    accent: "#2e8ef3",
+    chip: "#ffffff",
+    chipStroke: "rgba(0, 0, 0, 0.08)",
+    chipText: "#000000",
+    title: "rgba(0, 0, 0, 0.5)",
+    titleActive: "#258fed",
+    accent: "#258fed",
   }
   const DARK_LABELS: LabelPalette = {
     chip: "#363636",

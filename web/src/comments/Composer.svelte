@@ -1,26 +1,36 @@
 <script lang="ts">
   import { onMount } from "svelte"
-  import { view } from "../canvas/view.svelte"
   import { doc } from "../lib/doc.svelte"
+  import { ago } from "../lib/format"
   import { me } from "../lib/identity.svelte"
   import { ui } from "../lib/ui.svelte"
   import Avatar from "../ui/Avatar.svelte"
 
   let { x, y }: { x: number; y: number } = $props()
-  let textarea: HTMLTextAreaElement
+  let textarea = $state<HTMLTextAreaElement | undefined>(undefined)
 
   const filled = $derived((ui.draft?.text.length ?? 0) > 0)
   const canSend = $derived((ui.draft?.text.trim().length ?? 0) > 0)
-
   const editing = $derived(!!ui.draft?.editingId)
+  const existing = $derived(
+    ui.draft?.editingId ? (doc.comments.find((c) => c.id === ui.draft!.editingId) ?? null) : null,
+  )
+  const edited = $derived(existing ? existing.updatedAt - existing.createdAt > 1000 : false)
 
   function submit() {
     if (!ui.draft) return
     const text = ui.draft.text.trim()
     if (!text) return
-    if (ui.draft.editingId) doc.editComment(ui.draft.editingId, text)
-    else doc.createComment(ui.draft.anchor, text)
-    ui.draft = null
+    const editId = ui.draft.editingId
+    if (editId) {
+      doc.editComment(editId, text)
+      ui.skipThreadTransition = editId
+      ui.draft = null
+      ui.open = editId
+    } else {
+      doc.createComment(ui.draft.anchor, text)
+      ui.draft = null
+    }
   }
 
   function onKey(e: KeyboardEvent) {
@@ -30,53 +40,31 @@
     } else if (e.key === "Escape") {
       e.preventDefault()
       const id = ui.draft?.editingId ?? null
+      if (id) ui.skipThreadTransition = id
       ui.draft = null
       if (id) ui.open = id
     }
   }
 
   function grow() {
+    if (!textarea) return
     textarea.style.height = "0px"
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
   }
 
   onMount(() => {
+    if (!textarea) return
     textarea.focus()
     const len = ui.draft?.text.length ?? 0
     if (len) textarea.setSelectionRange(len, len)
     grow()
   })
 
-  const viewportH = $derived(view.viewportHeight || view.height)
-  const left = $derived(Math.max(8, Math.min(x + 40, view.width - Math.min(296, view.width - 16) - 8)))
-  const top = $derived(Math.max(8, Math.min(y - 36, viewportH - 120)))
+  const left = $derived(x + 40)
+  const top = $derived(y - (editing ? 40 : 36))
 </script>
 
-<div class="pin" style:left="{x}px" style:top="{y}px">
-  <Avatar id={me.id} size={24} />
-</div>
-<form
-  class="composer"
-  data-composer
-  style:left="{left}px"
-  style:top="{top}px"
-  onpointerdown={(e) => e.stopPropagation()}
-  onsubmit={(e) => {
-    e.preventDefault()
-    submit()
-  }}
-  aria-label={editing ? "Edit comment" : "New comment"}
->
-  <textarea
-    class="input"
-    bind:this={textarea}
-    bind:value={ui.draft!.text}
-    oninput={grow}
-    onkeydown={onKey}
-    placeholder={editing ? "Edit comment" : "Add a comment"}
-    aria-label={editing ? "Edit comment" : "Add a comment"}
-    rows="1"
-  ></textarea>
+{#snippet sendButton()}
   <button
     type="submit"
     class="send"
@@ -91,6 +79,59 @@
       />
     </svg>
   </button>
+{/snippet}
+
+{#if !editing}
+  <div class="pin" style:left="{x}px" style:top="{y}px">
+    <span class="pin-avatar">
+      <Avatar id={me.id} size={24} />
+    </span>
+  </div>
+{/if}
+<form
+  class="composer"
+  class:editing
+  data-composer
+  style:left="{left}px"
+  style:top="{top}px"
+  onpointerdown={(e) => e.stopPropagation()}
+  onsubmit={(e) => {
+    e.preventDefault()
+    submit()
+  }}
+  aria-label={editing ? "Edit comment" : "New comment"}
+>
+  {#if editing && existing}
+    <div class="attribution">
+      <span class="name">{existing.author.name}</span>
+      <span class="time">{ago(existing.createdAt)}{edited ? " · edited" : ""}</span>
+    </div>
+    <textarea
+      class="input"
+      bind:this={textarea}
+      bind:value={ui.draft!.text}
+      oninput={grow}
+      onkeydown={onKey}
+      placeholder="Edit comment"
+      aria-label="Edit comment"
+      rows="1"
+    ></textarea>
+    <div class="edit-footer">
+      {@render sendButton()}
+    </div>
+  {:else}
+    <textarea
+      class="input"
+      bind:this={textarea}
+      bind:value={ui.draft!.text}
+      oninput={grow}
+      onkeydown={onKey}
+      placeholder="Add a comment"
+      aria-label="Add a comment"
+      rows="1"
+    ></textarea>
+    {@render sendButton()}
+  {/if}
 </form>
 
 <style>
@@ -101,9 +142,18 @@
     transform: translate(0, -100%);
     border-radius: 16px 16px 16px 2px;
     background: var(--surface);
-    box-shadow: var(--pin-shadow), 0 0 0 2px var(--accent-indicator);
+    box-shadow: var(--pin-shadow-active);
     display: grid;
     place-items: center;
+  }
+  .pin-avatar {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1px var(--surface);
+    overflow: hidden;
   }
   .composer {
     pointer-events: auto;
@@ -112,16 +162,50 @@
     display: flex;
     flex-direction: row;
     align-items: flex-end;
-    width: min(296px, calc(100vw - 16px));
+    width: min(264px, calc(100vw - 16px));
     height: auto;
     min-height: 40px;
     padding: 6px 6px 6px 14px;
     gap: 6px;
     background: var(--surface-composer);
-    border: 1px solid var(--border-composer);
-    border-radius: 10px;
-    box-shadow: var(--shadow-floating);
+    border: 0;
+    border-radius: 13px;
+    box-shadow: var(--shadow-elevated);
     cursor: default;
+    z-index: 6;
+  }
+  .composer.editing {
+    flex-direction: column;
+    align-items: stretch;
+    width: min(240px, calc(100vw - 16px));
+    padding: 12px 16px 6px 16px;
+    gap: 6px;
+  }
+  .attribution {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    user-select: none;
+  }
+  .name {
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 16px;
+    letter-spacing: 0.005em;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .time {
+    font-size: 11px;
+    font-weight: 450;
+    line-height: 16px;
+    letter-spacing: 0.005em;
+    color: var(--text-2);
+    white-space: nowrap;
+    flex: none;
   }
   .input {
     box-sizing: border-box;
@@ -132,7 +216,7 @@
     max-height: 160px;
     field-sizing: content;
     margin: 0;
-    padding: 4px 0;
+    padding: 5px 0;
     border: 0;
     outline: none;
     resize: none;
@@ -140,11 +224,17 @@
     background: transparent;
     color: var(--text);
     font-family: inherit;
-    font-size: 14px;
-    font-weight: 400;
+    font-size: 13px;
+    font-weight: 450;
     font-synthesis: none;
-    line-height: 20px;
+    line-height: 18px;
+    letter-spacing: 0.005em;
     -webkit-font-smoothing: antialiased;
+  }
+  .composer.editing .input {
+    width: 100%;
+    min-height: 18px;
+    padding: 0;
   }
   @media (pointer: coarse) {
     .input {
@@ -153,6 +243,12 @@
   }
   .input::placeholder {
     color: var(--text-placeholder);
+  }
+  .edit-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-right: -10px;
   }
   .send {
     display: flex;
@@ -164,7 +260,7 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: 7px;
     background: transparent;
     color: var(--text-3);
     cursor: default;

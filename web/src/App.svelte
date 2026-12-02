@@ -1,18 +1,13 @@
 <script lang="ts">
   import Canvas from "./canvas/Canvas.svelte"
   import { fitAll, focus, restore, view } from "./canvas/view.svelte"
-  import CommentSidebar from "./comments/CommentSidebar.svelte"
   import { doc } from "./lib/doc.svelte"
   import { me } from "./lib/identity.svelte"
   import { theme } from "./lib/prefs.svelte"
   import { ui } from "./lib/ui.svelte"
   import FileSwitcher from "./ui/FileSwitcher.svelte"
-  import Presence from "./ui/Presence.svelte"
-  import ZoomMenu from "./ui/ZoomMenu.svelte"
 
   let path = $state(location.pathname)
-  let copied = $state(false)
-  let copyTimer: ReturnType<typeof setTimeout> | null = null
   let reviewSent = $state(false)
   let reviewTimer: ReturnType<typeof setTimeout> | null = null
   const unaddressedCount = $derived(doc.comments.filter((c) => c.status !== "addressed").length)
@@ -22,14 +17,6 @@
   export function navigate(to: string) {
     history.pushState(null, "", to)
     path = location.pathname
-  }
-
-  async function copyLink() {
-    if (!doc.file) return
-    await navigator.clipboard.writeText(location.href.split("?")[0]!)
-    copied = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => (copied = false), 1200)
   }
 
   function finishReview() {
@@ -93,45 +80,25 @@
 <main>
   <Canvas />
 
-  <div class="top left">
+  <div class="bottom-center">
     {#if shareToken}
-      <div class="top-card shared-title">{doc.file?.name ?? "agent-canvas"}</div>
+      <div class="shared-pill">
+        <span class="shared-inner">
+          <svg class="page-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M3.5 2.5V13.5H12.5V6.5L6.5 2.5H3.5ZM6.5 2.5L8.5 8.5L12.5 6.5"
+              stroke="currentColor"
+              stroke-width="1"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="shared-name">{doc.file?.name ?? "agent-canvas"}</span>
+        </span>
+      </div>
     {:else}
       <FileSwitcher />
     {/if}
   </div>
-  <div class="top right">
-    <div class="top-card">
-      <Presence />
-      <ZoomMenu />
-      {#if doc.file}
-        <button
-          class="comments-btn"
-          data-open={ui.commentsOpen || undefined}
-          onclick={() => (ui.commentsOpen = !ui.commentsOpen)}
-          aria-label="Toggle comments sidebar"
-          title="Comments"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M8 2.25C4.55 2.25 2 4.65 2 7.75C2 9.1 2.52 10.33 3.38 11.27L2.5 13.75L5.22 12.78C6.06 13.09 7 13.25 8 13.25C11.45 13.25 14 10.85 14 7.75C14 4.65 11.45 2.25 8 2.25Z"
-              stroke="currentColor"
-              stroke-width="1.3"
-              stroke-linejoin="round"
-            />
-          </svg>
-          {#if unaddressedCount > 0}
-            <span class="comments-count">{unaddressedCount}</span>
-          {/if}
-        </button>
-        <button class="copy-btn" onclick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
-      {/if}
-    </div>
-  </div>
-
-  {#if doc.status === "ready" && ui.commentsOpen}
-    <CommentSidebar />
-  {/if}
 
   {#if doc.status === "missing" || (!fileId && !shareToken && doc.status !== "connecting" && !doc.files.length)}
     <div class="empty">
@@ -143,7 +110,7 @@
         <p>Ask an agent to make one. Add the MCP server at <code>{location.origin}/mcp</code>.</p>
       {:else}
         <h1>This canvas doesn't exist</h1>
-        <p>Pick another one from the menu at the top left.</p>
+        <p>Pick another one from the menu at the bottom.</p>
       {/if}
     </div>
   {:else if doc.status === "ready" && doc.images.size === 0 && doc.sections.size === 0}
@@ -167,7 +134,7 @@
           Agent is watching
         {/if}
       </span>
-      <button class="copy-btn" onclick={finishReview} disabled={reviewSent}>
+      <button class="review-btn" onclick={finishReview} disabled={reviewSent}>
         {reviewSent ? "Sent" : "Done reviewing"}
       </button>
     </div>
@@ -179,100 +146,42 @@
     position: fixed;
     inset: 0;
   }
-  .top {
+  .bottom-center {
     position: absolute;
-    top: 12px;
-    display: flex;
-    gap: 8px;
-    align-items: center;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
     z-index: 10;
   }
-  .left {
-    left: 12px;
-  }
-  .right {
-    right: 12px;
-  }
-  .top-card {
-    position: relative;
-    box-sizing: border-box;
+  .shared-pill {
     display: flex;
-    flex-direction: row;
+    align-items: center;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--surface-floating);
+    box-shadow: var(--shadow-elevated);
+  }
+  .shared-inner {
+    display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 34px;
-    padding: 4px 5px;
-    border-radius: var(--floating-radius);
-  }
-  .top-card::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    border-radius: inherit;
-    background: var(--surface-floating);
-    border: 1px solid var(--border-floating);
-    box-shadow: var(--shadow-floating);
-    backdrop-filter: blur(14px);
-  }
-  .copy-btn {
-    box-sizing: border-box;
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    margin-left: 2px;
-    height: var(--control-height);
-    padding: 2px 8px;
-    border: 1px solid var(--border-control-strong);
-    border-radius: var(--control-radius);
-    background: var(--surface-control-raised-strong);
-    box-shadow: var(--shadow-raised);
-    color: var(--text);
-    font-family: inherit;
-    font-size: var(--font-size-ui);
+    height: 28px;
+    padding: 4px 10px 4px 6px;
+    font-size: 13px;
     font-weight: 450;
     line-height: 20px;
-    letter-spacing: 0.005em;
-    cursor: default;
-    user-select: none;
-    outline: none;
+    color: var(--text);
     white-space: nowrap;
   }
-  .copy-btn:hover {
-    background: var(--surface-control-raised-hover);
-  }
-  .copy-btn:active {
-    scale: 0.995;
-  }
-  .comments-btn {
-    box-sizing: border-box;
-    display: inline-flex;
+  .page-icon {
     flex: none;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: var(--control-height);
-    padding: 0 7px;
-    border: 0;
-    border-radius: var(--control-radius);
-    background: transparent;
-    color: var(--text-2);
-    font-size: var(--font-size-ui);
-    cursor: default;
-    user-select: none;
-    outline: none;
+    color: var(--text-3);
   }
-  .comments-btn:hover,
-  .comments-btn[data-open="true"] {
-    background: var(--surface-control);
-    color: var(--text);
-  }
-  .comments-count {
-    font-size: var(--font-size-label);
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
+  .shared-name {
+    max-width: min(260px, calc(100vw - 80px));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .empty {
     position: absolute;
@@ -302,52 +211,71 @@
   .offline {
     position: absolute;
     left: 50%;
-    bottom: 16px;
+    top: 16px;
     transform: translateX(-50%);
+    z-index: 10;
     padding: 6px 12px;
-    border-radius: 999px;
+    border-radius: 12px;
     background: var(--surface-floating);
-    border: 1px solid var(--border-floating);
-    box-shadow: var(--shadow-floating);
-    backdrop-filter: blur(14px);
-    font-size: var(--font-size-ui);
+    box-shadow: var(--shadow-elevated);
+    font-size: 12px;
+    font-weight: 450;
     color: var(--text-2);
   }
   .watch-toast {
     position: absolute;
     left: 50%;
-    bottom: 16px;
+    top: 16px;
     transform: translateX(-50%);
     z-index: 10;
     display: flex;
     align-items: center;
     gap: 8px;
     height: 36px;
-    padding: 4px 5px 4px 12px;
-    border-radius: var(--floating-radius);
+    padding: 4px 4px 4px 12px;
+    border-radius: 12px;
     background: var(--surface-floating);
-    border: 1px solid var(--border-floating);
-    box-shadow: var(--shadow-floating);
-    backdrop-filter: blur(14px);
-    font-size: var(--font-size-ui);
+    box-shadow: var(--shadow-elevated);
+    font-size: 12px;
+    font-weight: 450;
     color: var(--text);
   }
   .watch-dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--success);
+    background: var(--status-addressed);
     flex: none;
   }
   .watch-label {
     color: var(--text-2);
     white-space: nowrap;
   }
-  .shared-title {
-    padding: 0 12px;
-    font-size: var(--font-size-ui);
-    font-weight: 500;
-    color: var(--text-strong);
+  .review-btn {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--surface-menu-hover);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 20px;
+    cursor: default;
+    user-select: none;
+    outline: none;
     white-space: nowrap;
+  }
+  .review-btn:hover:not(:disabled) {
+    background: var(--surface-action-hover);
+  }
+  .review-btn:disabled {
+    opacity: 0.6;
   }
 </style>
